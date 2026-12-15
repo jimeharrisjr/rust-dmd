@@ -681,7 +681,7 @@ dependencies = [
 
 [[package]]
 name = "koopman-dmd"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "approx",
  "criterion",
@@ -694,7 +694,7 @@ dependencies = [
 
 [[package]]
 name = "koopman-dmd-py"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "faer",
  "koopman-dmd",

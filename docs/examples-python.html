@@ -36,6 +36,7 @@
     <a href="hankel-dmd.html">Hankel-DMD</a>
     <a href="gla.html">GLA</a>
     <a href="harmonic.html">Harmonic Analysis</a>
+    <a href="wavelet.html">Wavelet Analysis</a>
     <a href="maps.html">Dynamical Maps</a>
     <a href="analysis.html">Analysis Tools</a>
 
@@ -518,9 +519,138 @@ plt.<span class="fn">savefig</span>(<span class="st">"mesochronic.png"</span>, d
     <p><em>Plot generated from equivalent R code. Smooth bands indicate invariant circles (regular motion); noisy regions indicate chaos.</em></p>
 
     <!-- ============================================================
-         Section 11: Complete Workflow -- DMD on Map Trajectory
+         Section 11: Wavelet Analysis of a Chaotic Signal
          ============================================================ -->
-    <h2 id="complete-workflow">11. Complete Workflow -- DMD on Map Trajectory</h2>
+    <h2 id="wavelet-analysis">11. Wavelet Analysis of a Chaotic Signal</h2>
+
+    <p>The methods above look for pure oscillations, and a chaotic system has
+    none. What it has is fleeting coherence: an oscillation appears, lasts a
+    few cycles, and fades. Filtering onto a band around a frequency captures
+    it. This example works through the Lorenz system; the
+    <a href="wavelet.html">feature guide</a> explains the quantities.</p>
+
+    <p>Generate a trajectory, then filter the <code>x</code> coordinate at 37 frequencies to see which are expressed, and when.</p>
+
+<pre><code><span class="kw">import</span> numpy <span class="kw">as</span> np
+<span class="kw">import</span> matplotlib.pyplot <span class="kw">as</span> plt
+<span class="kw">import</span> koopman_dmd
+
+<span class="cm"># The Lorenz system, sampled every 0.02 time units</span>
+dt = <span class="nu">0.02</span>
+lorenz = koopman_dmd.<span class="fn">generate_trajectory</span>(
+    <span class="st">"lorenz"</span>, np.<span class="fn">array</span>([<span class="nu">1.0</span>, <span class="nu">1.0</span>, <span class="nu">1.0</span>]), <span class="nu">100_000</span>, {<span class="st">"dt"</span>: dt}
+)
+lorenz = lorenz[:, <span class="nu">1000</span>:]          <span class="cm"># drop the approach to the attractor</span>
+x = lorenz[<span class="nu">0</span>]
+
+<span class="cm"># Scalogram of the first 100 time units of x</span>
+freqs = np.<span class="fn">arange</span>(<span class="nu">0.2</span>, <span class="nu">2.0001</span>, <span class="nu">0.05</span>)
+scal = koopman_dmd.<span class="fn">wavelet_scalogram</span>(x[:<span class="nu">5000</span>], freqs, <span class="nu">0.1</span>, dt=dt, stride=<span class="nu">5</span>)
+<span class="fn">print</span>(scal[<span class="st">"coefficients"</span>].shape)   <span class="cm"># (37, 807)</span>
+
+fig, ax = plt.<span class="fn">subplots</span>(figsize=(<span class="nu">9</span>, <span class="nu">4</span>))
+mesh = ax.<span class="fn">pcolormesh</span>(scal[<span class="st">"times"</span>], scal[<span class="st">"freqs"</span>], np.<span class="fn">abs</span>(scal[<span class="st">"coefficients"</span>]),
+                     cmap=<span class="st">"Blues"</span>, shading=<span class="st">"nearest"</span>)
+ax.<span class="fn">set_xlabel</span>(<span class="st">"time"</span>)
+ax.<span class="fn">set_ylabel</span>(<span class="st">"frequency (cycles per time unit)"</span>)
+fig.<span class="fn">colorbar</span>(mesh, label=<span class="st">"|coefficient| of x"</span>)
+fig.<span class="fn">savefig</span>(<span class="st">"scalogram.png"</span>, dpi=<span class="nu">150</span>)</code></pre>
+
+    <img src="img/wavelet_scalogram.png" alt="The x coordinate of a Lorenz trajectory and the magnitude of its wavelet scalogram" style="width:100%;max-width:900px;border-radius:8px;border:1px solid #30363d;margin:16px 0;">
+    <p><em>The figures in this section are drawn by <code>generate_plots.R</code> in the repository, which makes the same calls on a longer trajectory and adds panels for comparison.</em></p>
+
+    <p>A periodic signal would give horizontal lines. Here every frequency comes in bursts. Coefficients are returned only where the whole filter window lies inside the record, so <code>scal["times"]</code> starts later and ends earlier than the data.</p>
+
+    <p>With all three coordinates, <code>KWM</code> gives the pattern that goes with each band.</p>
+
+<pre><code>kwm = koopman_dmd.<span class="fn">KWM</span>(lorenz, [<span class="nu">0.65</span>, <span class="nu">1.3</span>], <span class="nu">0.1</span>, dt=dt)
+<span class="fn">print</span>(np.<span class="fn">abs</span>(kwm.modes).<span class="fn">round</span>(<span class="nu">2</span>))
+<span class="cm"># [[2.5  0.07]</span>
+<span class="cm">#  [2.71 0.1 ]</span>
+<span class="cm">#  [0.08 4.73]]</span>
+<span class="fn">print</span>(kwm.band_energy.<span class="fn">round</span>(<span class="nu">3</span>), kwm.rank_one_fraction.<span class="fn">round</span>(<span class="nu">3</span>))
+<span class="cm"># [0.071 0.211] [0.842 0.841]</span>
+
+<span class="cm"># When is each band active?</span>
+fig, ax = plt.<span class="fn">subplots</span>(figsize=(<span class="nu">9</span>, <span class="nu">3.5</span>))
+window = (kwm.times &gt;= <span class="nu">100</span>) &amp; (kwm.times &lt;= <span class="nu">160</span>)
+<span class="kw">for</span> band, freq <span class="kw">in</span> <span class="fn">enumerate</span>(kwm.freqs):
+    ax.<span class="fn">plot</span>(kwm.times[window], np.<span class="fn">abs</span>(kwm.pseudo_eigenfunctions[band, window]),
+            label=<span class="st">f"band at {freq:g}"</span>)
+ax.<span class="fn">set_xlabel</span>(<span class="st">"time"</span>)
+ax.<span class="fn">set_ylabel</span>(<span class="st">"|pseudo-eigenfunction|"</span>)
+ax.<span class="fn">legend</span>()
+fig.<span class="fn">savefig</span>(<span class="st">"kwm.png"</span>, dpi=<span class="nu">150</span>)</code></pre>
+
+    <img src="img/kwm_lorenz.png" alt="Magnitudes of two Koopman Wavelet Modes of the Lorenz system and of their pseudo-eigenfunctions in time" style="width:100%;max-width:900px;border-radius:8px;border:1px solid #30363d;margin:16px 0;">
+
+    <p>Rows of <code>modes</code> are the observables <code>x</code>,
+    <code>y</code>, <code>z</code> and columns the two bands. The band at 0.65
+    lives in <code>x</code> and <code>y</code>, the band at 1.3 in
+    <code>z</code>: <code>z</code> goes round once for each loop about either
+    lobe of the attractor, <code>x</code> and <code>y</code> once for a loop
+    about each in turn. <code>band_energy</code> is the share of the variance
+    in each band, and <code>rank_one_fraction</code> the share of the band that
+    this one pattern captures.</p>
+
+    <p>A filtered observable is also a function of state. <code>iconfa_section</code> evaluates it where the trajectory crosses a plane, here <code>z</code> = 27 on the way down.</p>
+
+<pre><code>freqs = np.<span class="fn">linspace</span>(<span class="nu">0.25</span>, <span class="nu">0.85</span>, <span class="nu">61</span>)
+sec = koopman_dmd.<span class="fn">iconfa_section</span>(lorenz, x, <span class="nu">2</span>, <span class="nu">27.0</span>, freqs, <span class="nu">0.0564</span>,
+                                 direction=<span class="st">"decreasing"</span>, dt=dt)
+<span class="fn">print</span>(sec[<span class="st">"coefficients"</span>].shape)    <span class="cm"># (61, 2589)</span>
+
+right = sec[<span class="st">"states"</span>][<span class="nu">0</span>] &gt; <span class="nu">0</span>        <span class="cm"># crossings on the right-hand lobe</span>
+response = np.<span class="fn">abs</span>(sec[<span class="st">"coefficients"</span>][:, right])
+j, i = np.<span class="fn">unravel_index</span>(response.<span class="fn">argmax</span>(), response.shape)
+<span class="fn">print</span>(<span class="st">f"frequency {freqs[j]:.2f}, x = {sec['states'][0, right][i]:.2f}"</span>)
+<span class="cm"># frequency 0.64, x = 2.25</span>
+
+fig, ax = plt.<span class="fn">subplots</span>(figsize=(<span class="nu">7</span>, <span class="nu">4</span>))
+ax.<span class="fn">scatter</span>(sec[<span class="st">"states"</span>][<span class="nu">0</span>, right], response[j], s=<span class="nu">4</span>)
+ax.<span class="fn">set_xlabel</span>(<span class="st">"x where the trajectory crosses z = 27"</span>)
+ax.<span class="fn">set_ylabel</span>(<span class="st">f"|coefficient| at frequency {freqs[j]:.2f}"</span>)
+fig.<span class="fn">savefig</span>(<span class="st">"section.png"</span>, dpi=<span class="nu">150</span>)</code></pre>
+
+    <img src="img/iconfa_lorenz_section.png" alt="Response on the section z = 27 of the Lorenz attractor against position and frequency" style="width:100%;max-width:900px;border-radius:8px;border:1px solid #30363d;margin:16px 0;">
+
+    <p>Each column of the coefficients is one crossing. The strongest
+    response picks out one frequency and one place on the section: the
+    neighbourhood of the shortest unstable periodic orbit of the Lorenz system,
+    which has frequency 0.642 and crosses this section at <code>x</code> = 2.15
+    (the ring and the dashed line in the figure). The orbit is not an input. A
+    trajectory that passes close to it shadows it for a few cycles, and the
+    filter registers those cycles. A different trajectory samples the attractor
+    differently, so the position of the maximum varies a little.</p>
+
+    <p>For the area-preserving maps, which can be iterated backward as well as forward, <code>iconfa_grid</code> evaluates the same quantity on a grid of initial conditions. It is the finite-bandwidth counterpart of <code>mesochronic_compute</code>.</p>
+
+<pre><code>magnitude, phase, x_coords, y_coords = koopman_dmd.<span class="fn">iconfa_grid</span>(
+    <span class="st">"standard"</span>, (<span class="nu">0.0</span>, <span class="nu">1.0</span>), (<span class="nu">0.0</span>, <span class="nu">0.5</span>), <span class="nu">160</span>, <span class="st">"sin_2pi"</span>, <span class="nu">1</span> / <span class="nu">3</span>, <span class="nu">0.01</span>,
+    params={<span class="st">"epsilon"</span>: <span class="nu">0.12</span>},
+)
+
+<span class="cm"># magnitude[i, j] belongs to (x_coords[i], y_coords[j]), so transpose to plot</span>
+fig, ax = plt.<span class="fn">subplots</span>(figsize=(<span class="nu">8</span>, <span class="nu">4</span>))
+mesh = ax.<span class="fn">pcolormesh</span>(x_coords, y_coords, magnitude.T, cmap=<span class="st">"Blues"</span>, shading=<span class="st">"nearest"</span>)
+ax.<span class="fn">set_xlabel</span>(<span class="st">"x"</span>)
+ax.<span class="fn">set_ylabel</span>(<span class="st">"p"</span>)
+fig.<span class="fn">colorbar</span>(mesh, label=<span class="st">"magnitude at frequency 1/3"</span>)
+fig.<span class="fn">savefig</span>(<span class="st">"grid.png"</span>, dpi=<span class="nu">150</span>)</code></pre>
+
+    <img src="img/iconfa_standard_grid.png" alt="Harmonic time average and wavelet coefficient at frequency one third over initial conditions of the standard map" style="width:100%;max-width:900px;border-radius:8px;border:1px solid #30363d;margin:16px 0;">
+
+    <p>The dark patches are the chain of three islands in which orbits turn
+    once every three iterations. The left panel of the figure is the harmonic
+    time average over an orbit of the same length: it answers only to the exact
+    frequency, where the wavelet coefficient also shows the orbits close to
+    it.</p>
+
+
+    <!-- ============================================================
+         Section 12: Complete Workflow -- DMD on Map Trajectory
+         ============================================================ -->
+    <h2 id="complete-workflow">12. Complete Workflow -- DMD on Map Trajectory</h2>
 
     <p>This example chains together trajectory generation and DMD analysis
     into a complete workflow: generate data from a dynamical map, fit a DMD
@@ -568,9 +698,9 @@ top = model.<span class="fn">dominant_modes</span>(criterion=<span class="st">"e
     approximation captures the local dynamics.</p>
 
     <!-- ============================================================
-         Section 12: Visualization Recipes
+         Section 13: Visualization Recipes
          ============================================================ -->
-    <h2 id="visualization-recipes">12. Visualization Recipes</h2>
+    <h2 id="visualization-recipes">13. Visualization Recipes</h2>
 
     <p>Below are reusable matplotlib patterns for the most common koopman-dmd
     visualizations. Each recipe takes the output of a standard library call

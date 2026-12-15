@@ -14,7 +14,15 @@
 //! - **GLA** ([`gla()`]): Generalized Laplace Analysis for direct eigenfunction computation
 //! - **Harmonic Time Averages** ([`harmonic_time_average`]): Phase space analysis via HTA
 //! - **Mesochronic Plots** ([`mesochronic_compute`]): Parallelized grid HTA visualization
-//! - **Built-in maps** ([`StandardMap`], [`HenonMap`], etc.): Chirikov, Froeschlé, Hénon, logistic
+//! - **Wavelet filtering** ([`wavelet_filter`], [`wavelet_scalogram`]): Frequency-localized
+//!   Koopman pseudo-eigenfunctions for chaotic and broadband data (Mezić 2026)
+//! - **Koopman Wavelet Modes** ([`kwm()`], [`wavelet_filter_bank`]): Spatial patterns of
+//!   frequency bands, and filter banks that reconstruct the data exactly
+//! - **Initial condition–frequency analysis** ([`iconfa_section`], [`iconfa_map`],
+//!   [`iconfa_grid`]): Wavelet coefficients as a function of state, on a section of a
+//!   trajectory or at chosen initial conditions of an invertible map
+//! - **Built-in systems** ([`StandardMap`], [`HenonMap`], [`LorenzFlow`], etc.): Chirikov,
+//!   Froeschlé, Hénon and logistic maps, the Lorenz flow, and [`Rk4Flow`] for any vector field
 //!
 //! ## Quick Start
 //!
@@ -43,6 +51,7 @@
 //! - Schmid (2010), *J. Fluid Mech.*, 656, 5-28
 //! - Kutz et al. (2016), *Dynamic Mode Decomposition*, SIAM
 //! - Mezic (2020), arXiv:2009.05883
+//! - Mezic (2026), arXiv:2612.16325
 //! - Levnajic & Mezic (2014), arXiv:0808.2182v2
 
 // Compile and run the README's examples as doctests, so they cannot drift from the API.
@@ -57,13 +66,17 @@ pub mod types;
 pub mod analysis;
 pub mod dmd;
 pub mod dmdc;
+mod fft;
 pub mod gla;
 pub mod hankel;
 pub mod harmonic;
+pub mod iconfa;
+pub mod kwm;
 pub mod maps;
 pub mod mesochronic;
 pub mod predict;
 pub mod utils;
+pub mod wavelet;
 
 pub use analysis::{
     dmd_convergence, dmd_dominant_modes, dmd_error, dmd_pseudospectrum, dmd_reconstruct,
@@ -81,10 +94,18 @@ pub use harmonic::{
     classify_phase_space, harmonic_time_average, hta_convergence, hta_from_values, DynamicsType,
     HtaConvergenceResult, HtaResult, Observable, PhaseSpaceClass,
 };
+pub use iconfa::{
+    iconfa_grid, iconfa_map, iconfa_section, CrossingDirection, IconfaGridResult, IconfaResult,
+    Section,
+};
+pub use kwm::{
+    kwm, kwm_reconstruct, wavelet_filter_bank, wavelet_reconstruct, FilterBank, KwmConfig,
+    KwmReference, KwmResult, WaveletReconstruction,
+};
 pub use lifting::{lift_data, LiftingConfig, LiftingInfo};
 pub use maps::{
     generate_phase_grid, generate_trajectory, ClosureMap, ExtendedStandardMap, FroeschleMap,
-    HenonMap, LogisticMap, MapFn, StandardMap,
+    HenonMap, LogisticMap, LorenzFlow, MapFn, Rk4Flow, StandardMap,
 };
 pub use mesochronic::{
     mesochronic_compute, mesochronic_scatter, mesochronic_section, MhpResult, MhspResult,
@@ -93,4 +114,8 @@ pub use predict::{predict_matrix, predict_modes};
 pub use types::{
     ConvergenceResult, DmdConfig, DmdError, DmdResult, DominantCriterion, ErrorMetrics, ModeInfo,
     PseudospectrumResult, ResidualResult, Stability, StabilityResult, C64,
+};
+pub use wavelet::{
+    wavelet_filter, wavelet_kernel, wavelet_scalogram, Boundary, ConvMethod, ScalogramResult,
+    WaveletConfig, WaveletFilterResult, WaveletKernel,
 };

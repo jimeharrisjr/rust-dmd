@@ -11,7 +11,10 @@ Dynamic Mode Decomposition with Koopman operator theory extensions, implemented 
 - **GLA** -- Generalized Laplace Analysis for direct eigenfunction computation
 - **Harmonic Time Averages** -- Phase space analysis and orbit classification via HTA
 - **Mesochronic Harmonic Plots** -- Parallelized grid-based HTA visualization of mixed dynamics
-- **Built-in maps** -- Chirikov standard map, Froeschle, extended standard, Henon, and logistic maps
+- **Wavelet filtering** -- Frequency-localized Koopman pseudo-eigenfunctions for chaotic and broadband signals (Mezic 2026): single-band filter, time-frequency scalogram, and filter banks that split data into bands which sum back to it exactly
+- **Koopman Wavelet Modes** -- The pattern across observables that goes with each frequency band, with diagnostics that say which bands matter
+- **Initial condition-frequency analysis** -- Which states respond at which frequencies: along a trajectory, on a section, or over a grid of initial conditions
+- **Built-in systems** -- Chirikov standard map, Froeschle, extended standard, Henon, and logistic maps; the Lorenz flow, and a Runge-Kutta wrapper for any vector field
 - **Prediction** -- Mode-based and matrix-based forecasting with lifting-aware back-projection
 - **Analysis** -- Stability, spectrum, residuals, pseudospectrum, error metrics, dominant mode extraction
 
@@ -31,7 +34,7 @@ Add to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-koopman-dmd = "0.2"
+koopman-dmd = "0.3"
 ```
 
 Requires Rust 1.85 or later.
@@ -287,16 +290,54 @@ let mhp = mesochronic_compute(
 ).unwrap();
 ```
 
+### Wavelet Analysis of Chaotic Signals
+
+A chaotic signal has no pure oscillations, so the methods above find nothing stable in
+it. Filtering onto a band around a frequency does: the result rotates at the band
+frequency, and its magnitude rises and falls as the oscillation comes and goes.
+
+```rust
+use koopman_dmd::*;
+
+// The Lorenz system, sampled every 0.02 time units
+let dt = 0.02;
+let flow = LorenzFlow { dt, ..LorenzFlow::default() };
+let states = generate_trajectory(&[1.0, 1.0, 1.0], &flow, 100_000);
+let x: Vec<f64> = (0..states.ncols()).map(|k| states[(0, k)]).collect();
+
+// Time-frequency picture of x: one row of complex coefficients per frequency
+let config = WaveletConfig { dt, ..WaveletConfig::new(0.1) };
+let freqs: Vec<f64> = (0..37).map(|j| 0.2 + 0.05 * j as f64).collect();
+let scalogram = wavelet_scalogram(&x, &freqs, &config).unwrap();
+
+// Koopman Wavelet Modes: the pattern across x, y, z that goes with each band
+let modes = kwm(&states, &[0.65, 1.3], &KwmConfig::new(config.clone())).unwrap();
+println!("{:.3?}", modes.band_energy); // share of the variance in each band
+
+// Which states respond at which frequencies, where the trajectory passes
+// down through the plane z = 27
+let section = Section {
+    coordinate: 2,
+    level: 27.0,
+    direction: CrossingDirection::Decreasing,
+};
+let response = iconfa_section(&states, &x, &section, &freqs, &config).unwrap();
+```
+
+Frequencies and bandwidths are in cycles per time unit. The same functions are in the
+Python package (`wavelet_scalogram`, `KWM`, `iconfa_section`) and, from koopman.dmd
+0.3.0, in the R package (`wavelet_scalogram()`, `kwm()`, `iconfa_section()`).
+
 ## Tests
 
 ```bash
-# Rust (94 tests)
+# Rust (190 tests)
 cargo test --workspace
 
-# Python (52 tests)
+# Python (102 tests)
 cd koopman-dmd-py && python -m pytest tests/
 
-# R (95 tests)
+# R (58 tests)
 Rscript -e 'library(koopman.dmd); testthat::test_dir("koopman-dmd-r/tests/testthat")'
 ```
 
@@ -323,6 +364,7 @@ Representative results (Apple Silicon):
 - Kutz, J.N., Brunton, S.L., Brunton, B.W., & Proctor, J.L. (2016). *Dynamic Mode Decomposition: Data-Driven Modeling of Complex Systems*. SIAM.
 - Mezic, I. (2020). Spectrum of the Koopman operator, spectral expansions in functional spaces, and state-space geometry. arXiv:2009.05883.
 - Levnajic, Z. & Mezic, I. (2014). Ergodic theory and visualization. arXiv:0808.2182v2.
+- Mezic, I. (2026). Fleeting coherence in chaotic dynamics. arXiv:2612.16325.
 
 ## License
 

@@ -33,6 +33,7 @@
     <a href="hankel-dmd.html">Hankel-DMD</a>
     <a href="gla.html">GLA</a>
     <a href="harmonic.html">Harmonic Analysis</a>
+    <a href="wavelet.html">Wavelet Analysis</a>
     <a href="maps.html">Dynamical Maps</a>
     <a href="analysis.html">Analysis Tools</a>
 
@@ -324,9 +325,125 @@ conv_chaos <span class="op">&lt;-</span> <span class="fn">hta_convergence</span>
     with the test frequency. Dark regions indicate chaotic motion.</p>
 
     <!-- ============================================================
-         Section 11: Method Comparison
+         Section 11: Wavelet Analysis of a Chaotic Signal
          ============================================================ -->
-    <h2 id="method-comparison">11. Method Comparison</h2>
+    <h2 id="wavelet-analysis">11. Wavelet Analysis of a Chaotic Signal</h2>
+
+    <p>The methods above look for pure oscillations, and a chaotic system has
+    none. What it has is fleeting coherence: an oscillation appears, lasts a
+    few cycles, and fades. Filtering onto a band around a frequency captures
+    it. This example works through the Lorenz system; the
+    <a href="wavelet.html">feature guide</a> explains the quantities.</p>
+
+    <p>Generate a trajectory, then filter the <code>x</code> coordinate at 37 frequencies to see which are expressed, and when.</p>
+
+<pre><code><span class="cm"># The Lorenz system, sampled every 0.02 time units</span>
+dt <span class="op">&lt;-</span> <span class="nu">0.02</span>
+lorenz <span class="op">&lt;-</span> <span class="fn">generate_trajectory</span>(<span class="st">"lorenz"</span>, <span class="fn">c</span>(<span class="nu">1</span>, <span class="nu">1</span>, <span class="nu">1</span>), <span class="nu">100000</span>, dt = dt)
+lorenz <span class="op">&lt;-</span> lorenz[, -(<span class="nu">1</span>:<span class="nu">1000</span>)]   <span class="cm"># drop the approach to the attractor</span>
+x <span class="op">&lt;-</span> lorenz[<span class="nu">1</span>, ]
+
+<span class="cm"># Scalogram of the first 100 time units of x</span>
+s <span class="op">&lt;-</span> <span class="fn">wavelet_scalogram</span>(x[<span class="nu">1</span>:<span class="nu">5000</span>], freqs = <span class="fn">seq</span>(<span class="nu">0.2</span>, <span class="nu">2</span>, by = <span class="nu">0.05</span>),
+                       bandwidth = <span class="nu">0.1</span>, dt = dt, stride = <span class="nu">5</span>)
+<span class="fn">dim</span>(s<span class="op">$</span>coefficients)             <span class="cm"># 37 807</span>
+
+<span class="fn">image</span>(s<span class="op">$</span>times, s<span class="op">$</span>freqs, <span class="fn">t</span>(<span class="fn">Mod</span>(s<span class="op">$</span>coefficients)),
+      col = <span class="fn">hcl.colors</span>(<span class="nu">64</span>, <span class="st">"Blues"</span>, rev = <span class="kw">TRUE</span>),
+      xlab = <span class="st">"time"</span>, ylab = <span class="st">"frequency (cycles per time unit)"</span>,
+      main = <span class="st">"|coefficient| of x"</span>)</code></pre>
+
+    <img src="img/wavelet_scalogram.png" alt="The x coordinate of a Lorenz trajectory and the magnitude of its wavelet scalogram" style="width:100%;max-width:900px;border-radius:8px;border:1px solid #30363d;margin:16px 0;">
+    <p><em>The figures in this section are drawn by <code>generate_plots.R</code> in the repository, which makes the same calls on a longer trajectory and adds panels for comparison.</em></p>
+
+    <p>A periodic signal would give horizontal lines. Here every frequency comes in bursts. Coefficients are returned only where the whole filter window lies inside the record, so <code>s$times</code> starts later and ends earlier than the data; <code>s$sample_index</code> says which sample each column belongs to.</p>
+
+    <p>With all three coordinates, <code>kwm()</code> gives the pattern that goes with each band.</p>
+
+<pre><code>k <span class="op">&lt;-</span> <span class="fn">kwm</span>(lorenz, freqs = <span class="fn">c</span>(<span class="nu">0.65</span>, <span class="nu">1.3</span>), bandwidth = <span class="nu">0.1</span>, dt = dt)
+k
+<span class="cm">#&gt; KWM(n_bands=2, n_obs=3, n_out=98035, kernel=gabor, bandwidth=0.1)</span>
+<span class="cm">#&gt;   freq band_energy rank_one_fraction evolution_error</span>
+<span class="cm">#&gt; 1 0.65     0.07141            0.8420        0.009208</span>
+<span class="cm">#&gt; 2 1.30     0.21089            0.8406        0.004178</span>
+
+<span class="fn">round</span>(<span class="fn">Mod</span>(k<span class="op">$</span>modes), <span class="nu">2</span>)
+<span class="cm">#&gt;      [,1] [,2]</span>
+<span class="cm">#&gt; [1,] 2.50 0.07</span>
+<span class="cm">#&gt; [2,] 2.71 0.10</span>
+<span class="cm">#&gt; [3,] 0.08 4.73</span>
+
+<span class="cm"># When is each band active?</span>
+window <span class="op">&lt;-</span> k<span class="op">$</span>times &gt;= <span class="nu">100</span> &amp; k<span class="op">$</span>times &lt;= <span class="nu">160</span>
+<span class="fn">matplot</span>(k<span class="op">$</span>times[window], <span class="fn">t</span>(<span class="fn">Mod</span>(k<span class="op">$</span>pseudo_eigenfunctions[, window])),
+        type = <span class="st">"l"</span>, lty = <span class="nu">1</span>, lwd = <span class="nu">2</span>, col = <span class="fn">c</span>(<span class="st">"#257de0"</span>, <span class="st">"#f47230"</span>),
+        xlab = <span class="st">"time"</span>, ylab = <span class="st">"|pseudo-eigenfunction|"</span>)
+<span class="fn">legend</span>(<span class="st">"topleft"</span>, legend = <span class="fn">paste</span>(<span class="st">"band at"</span>, k<span class="op">$</span>freqs), lwd = <span class="nu">2</span>,
+       col = <span class="fn">c</span>(<span class="st">"#257de0"</span>, <span class="st">"#f47230"</span>), bty = <span class="st">"n"</span>)</code></pre>
+
+    <img src="img/kwm_lorenz.png" alt="Magnitudes of two Koopman Wavelet Modes of the Lorenz system and of their pseudo-eigenfunctions in time" style="width:100%;max-width:900px;border-radius:8px;border:1px solid #30363d;margin:16px 0;">
+
+    <p>Rows of <code>modes</code> are the observables <code>x</code>,
+    <code>y</code>, <code>z</code> and columns the two bands. The band at 0.65
+    lives in <code>x</code> and <code>y</code>, the band at 1.3 in
+    <code>z</code>: <code>z</code> goes round once for each loop about either
+    lobe of the attractor, <code>x</code> and <code>y</code> once for a loop
+    about each in turn. <code>band_energy</code> is the share of the variance
+    in each band, and <code>rank_one_fraction</code> the share of the band that
+    this one pattern captures.</p>
+
+    <p>A filtered observable is also a function of state. <code>iconfa_section()</code> evaluates it where the trajectory crosses a plane, here <code>z</code> = 27 on the way down.</p>
+
+<pre><code>freqs <span class="op">&lt;-</span> <span class="fn">seq</span>(<span class="nu">0.25</span>, <span class="nu">0.85</span>, by = <span class="nu">0.01</span>)
+sec <span class="op">&lt;-</span> <span class="fn">iconfa_section</span>(lorenz, x, coordinate = <span class="nu">3</span>, level = <span class="nu">27</span>, freqs = freqs,
+                      bandwidth = <span class="nu">0.0564</span>, direction = <span class="st">"decreasing"</span>, dt = dt)
+<span class="fn">dim</span>(sec<span class="op">$</span>coefficients)           <span class="cm"># 61 2589</span>
+
+right <span class="op">&lt;-</span> sec<span class="op">$</span>states[<span class="nu">1</span>, ] &gt; <span class="nu">0</span>    <span class="cm"># crossings on the right-hand lobe</span>
+response <span class="op">&lt;-</span> <span class="fn">Mod</span>(sec<span class="op">$</span>coefficients[, right])
+best <span class="op">&lt;-</span> <span class="fn">which</span>(response == <span class="fn">max</span>(response), arr.ind = <span class="kw">TRUE</span>)
+<span class="fn">c</span>(frequency = freqs[best[<span class="nu">1</span>]], x = sec<span class="op">$</span>states[<span class="nu">1</span>, right][best[<span class="nu">2</span>]])
+<span class="cm">#&gt; frequency         x</span>
+<span class="cm">#&gt;  0.640000  2.246154</span>
+
+<span class="fn">plot</span>(sec<span class="op">$</span>states[<span class="nu">1</span>, right], response[best[<span class="nu">1</span>], ], pch = <span class="nu">20</span>, cex = <span class="nu">0.5</span>,
+     xlab = <span class="st">"x where the trajectory crosses z = 27"</span>, ylab = <span class="st">"|coefficient|"</span>,
+     main = <span class="fn">sprintf</span>(<span class="st">"Response at frequency %.2f"</span>, freqs[best[<span class="nu">1</span>]]))</code></pre>
+
+    <img src="img/iconfa_lorenz_section.png" alt="Response on the section z = 27 of the Lorenz attractor against position and frequency" style="width:100%;max-width:900px;border-radius:8px;border:1px solid #30363d;margin:16px 0;">
+
+    <p>Each column of the coefficients is one crossing. The strongest
+    response picks out one frequency and one place on the section: the
+    neighbourhood of the shortest unstable periodic orbit of the Lorenz system,
+    which has frequency 0.642 and crosses this section at <code>x</code> = 2.15
+    (the ring and the dashed line in the figure). The orbit is not an input. A
+    trajectory that passes close to it shadows it for a few cycles, and the
+    filter registers those cycles. A different trajectory samples the attractor
+    differently, so the position of the maximum varies a little.</p>
+
+    <p>For the area-preserving maps, which can be iterated backward as well as forward, <code>iconfa_grid()</code> evaluates the same quantity on a grid of initial conditions. It is the finite-bandwidth counterpart of <code>mesochronic_compute()</code>.</p>
+
+<pre><code>grid <span class="op">&lt;-</span> <span class="fn">iconfa_grid</span>(<span class="st">"standard"</span>, <span class="fn">c</span>(<span class="nu">0</span>, <span class="nu">1</span>), <span class="fn">c</span>(<span class="nu">0</span>, <span class="nu">0.5</span>), resolution = <span class="nu">160</span>,
+                    observable = <span class="st">"sin_2pi"</span>, freq = <span class="nu">1</span> / <span class="nu">3</span>, bandwidth = <span class="nu">0.01</span>,
+                    epsilon = <span class="nu">0.12</span>)
+
+<span class="fn">image</span>(grid<span class="op">$</span>x_coords, grid<span class="op">$</span>y_coords, grid<span class="op">$</span>magnitude,
+      col = <span class="fn">hcl.colors</span>(<span class="nu">64</span>, <span class="st">"Blues"</span>, rev = <span class="kw">TRUE</span>),
+      xlab = <span class="st">"x"</span>, ylab = <span class="st">"p"</span>, main = <span class="st">"Magnitude at frequency 1/3"</span>)</code></pre>
+
+    <img src="img/iconfa_standard_grid.png" alt="Harmonic time average and wavelet coefficient at frequency one third over initial conditions of the standard map" style="width:100%;max-width:900px;border-radius:8px;border:1px solid #30363d;margin:16px 0;">
+
+    <p>The dark patches are the chain of three islands in which orbits turn
+    once every three iterations. The left panel of the figure is the harmonic
+    time average over an orbit of the same length: it answers only to the exact
+    frequency, where the wavelet coefficient also shows the orbits close to
+    it.</p>
+
+
+    <!-- ============================================================
+         Section 12: Method Comparison
+         ============================================================ -->
+    <h2 id="method-comparison">12. Method Comparison</h2>
 
     <p>This example applies all three decomposition methods to the same
     multi-frequency signal and compares their out-of-sample prediction
