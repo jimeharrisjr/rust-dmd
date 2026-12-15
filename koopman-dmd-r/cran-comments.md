@@ -22,9 +22,9 @@ is updated to 'koopman-dmd' 0.3.0; its dependency tree is smaller than before
 
 * win-builder, R devel and R release (x86_64-w64-mingw32)
 * Debian testing (local container), R 4.6.1, x86_64 and aarch64
-* Ubuntu 24.04 (GitHub Actions), R release and R devel
-* macOS 14 (GitHub Actions), R release
-* Windows Server 2022 (GitHub Actions), R release
+* Ubuntu 26.04 (GitHub Actions), R 4.6.2 and R devel, x86_64
+* macOS 26 (GitHub Actions), R 4.6.2, aarch64
+* Windows Server 2025 (GitHub Actions), R release, Rtools45, rustc 1.100.1
 
 ## R CMD check results
 
@@ -34,13 +34,14 @@ is updated to 'koopman-dmd' 0.3.0; its dependency tree is smaller than before
 | **win-builder, R release** | 0 errors, 0 warnings, 1 note (0.2.1 tarball; re-run for 0.3.0 before submitting) |
 | Debian testing, R 4.6.1, x86_64 | 0 errors, 0 warnings, 1 note |
 | Debian testing, R 4.6.1, aarch64 | 0 errors, 0 warnings, 2 notes |
-| Ubuntu 24.04, R release | 0 errors, 1 warning, 0 notes (0.2.2 run; record the 0.3.0 run before submitting) |
-| Ubuntu 24.04, R devel   | 0 errors, 1 warning, 0 notes (0.2.2 run; record the 0.3.0 run before submitting) |
-| macOS 14, R release     | Status: OK (0.2.2 run; record the 0.3.0 run before submitting) |
-| Windows Server 2022, R release | Status: OK (0.2.2 run; record the 0.3.0 run before submitting) |
+| Ubuntu 26.04, R 4.6.2 | Status: OK |
+| Ubuntu 26.04, R devel | Status: OK |
+| macOS 26, R 4.6.2 | Status: OK |
+| Windows Server 2025, R release | (record the 0.3.0 run before submitting) |
 
-The Debian runs are `R CMD check --as-cran` on the submitted tarball, with the
-PDF manual built and the HTML manual validated. Their common note is
+The GitHub Actions runs use `--as-cran --no-manual` and build from the bundled
+sources, offline. The Debian runs are `R CMD check --as-cran` on the submitted
+tarball, with the PDF manual built and the HTML manual validated. Their common note is
 `Skipping checking math rendering: package 'V8' unavailable`, which reflects
 the container and not the package. The second note on aarch64 is discussed
 below.
@@ -109,6 +110,20 @@ personal installs under `~/.cargo/bin`, which are often absent from `PATH` in
 non-interactive builds), verify the version, and report it into the installation
 log before compilation begins. If the toolchain is missing or too old, they emit
 installation instructions and stop; they never attempt to install anything.
+
+### Windows link line and Rust 1.100
+
+From Rust 1.100 the standard library on `x86_64-pc-windows-gnu` needs the
+`synchronization` import library for `WaitOnAddress`, `WakeByAddressSingle`
+and `WakeByAddressAll`, which earlier releases did not. `rustc --print
+native-static-libs` reports the extra `-lsynchronization` under 1.100.1 and
+not under 1.95, and without it the package fails to link with undefined
+references to those three functions. This affects 0.2.2 as published: its
+Windows checks on CRAN are OK today, and it will fail to install there once
+those machines have Rust 1.100 or later.
+
+0.3.0 adds `-lsynchronization` to `PKG_LIBS` in `src/Makevars.win`. Rtools45
+provides the library, and with an older Rust the flag has no effect.
 
 ### `checking compiled code` (fixed in 0.2.1)
 

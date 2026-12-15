@@ -34,6 +34,10 @@
 
 * The bundled Rust backend is updated to 'koopman-dmd' 0.3.0.
 
+* The package now builds on Windows with Rust 1.100 and later, which needs one
+  more system library on the link line (`-lsynchronization`). Earlier versions
+  of the package fail to link there.
+
 # koopman.dmd 0.2.2
 
 * References in the `Description` field now use the CRAN-required
