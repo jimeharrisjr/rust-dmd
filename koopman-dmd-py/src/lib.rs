@@ -1,7 +1,8 @@
 use numpy::ndarray::{Array1, Array2};
-use numpy::{IntoPyArray, PyArray1, PyArray2, PyReadonlyArray1, PyReadonlyArray2};
-use pyo3::exceptions::PyValueError;
+use numpy::{Complex64, IntoPyArray, PyArray1, PyArray2, PyReadonlyArray1, PyReadonlyArray2};
+use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
+use pyo3::types::PyDict;
 
 use ::koopman_dmd as kdmd;
 
@@ -824,13 +825,17 @@ impl GLA {
 /// Parameters
 /// ----------
 /// map_name : str
-///     One of: "standard", "froeschle", "extended_standard", "henon", "logistic".
+///     One of: "standard", "froeschle", "extended_standard", "henon",
+///     "logistic", "lorenz".
 /// initial_condition : numpy.ndarray
 ///     Starting state vector.
 /// n_iter : int
-///     Number of iterations.
+///     Number of iterations. For "lorenz", the number of samples after the
+///     first, each `dt` apart.
 /// params : dict, optional
-///     Map parameters (e.g., {"epsilon": 0.12}).
+///     Map parameters (e.g., {"epsilon": 0.12}). For "lorenz": "sigma" (10),
+///     "rho" (28), "beta" (8/3), "dt" (0.01, the time between samples) and
+///     "substeps" (10, Runge-Kutta steps per sample).
 ///
 /// Returns
 /// -------
@@ -843,67 +848,18 @@ fn generate_trajectory<'py>(
     map_name: &str,
     initial_condition: PyReadonlyArray1<f64>,
     n_iter: usize,
-    params: Option<&Bound<'py, pyo3::types::PyDict>>,
+    params: Option<&Bound<'py, PyDict>>,
 ) -> PyResult<Bound<'py, PyArray2<f64>>> {
     let ic = initial_condition.as_array().to_vec();
-
-    let get_f64 = |dict: Option<&Bound<'py, pyo3::types::PyDict>>,
-                   key: &str,
-                   default: f64|
-     -> PyResult<f64> {
-        match dict {
-            Some(d) => match d.get_item(key)? {
-                Some(v) => v.extract::<f64>(),
-                None => Ok(default),
-            },
-            None => Ok(default),
-        }
-    };
-
-    let traj: faer::Mat<f64> = match map_name {
-        "standard" => {
-            let eps = get_f64(params, "epsilon", 0.12)?;
-            let map = kdmd::StandardMap { epsilon: eps };
-            kdmd::generate_trajectory(&ic, &map, n_iter)
-        }
-        "froeschle" => {
-            let e1 = get_f64(params, "epsilon1", 0.02)?;
-            let e2 = get_f64(params, "epsilon2", 0.02)?;
-            let eta = get_f64(params, "eta", 0.01)?;
-            let map = kdmd::FroeschleMap {
-                epsilon1: e1,
-                epsilon2: e2,
-                eta,
-            };
-            kdmd::generate_trajectory(&ic, &map, n_iter)
-        }
-        "extended_standard" => {
-            let eps = get_f64(params, "epsilon", 0.01)?;
-            let delta = get_f64(params, "delta", 0.001)?;
-            let map = kdmd::ExtendedStandardMap {
-                epsilon: eps,
-                delta,
-            };
-            kdmd::generate_trajectory(&ic, &map, n_iter)
-        }
-        "henon" => {
-            let a = get_f64(params, "a", 1.4)?;
-            let b = get_f64(params, "b", 0.3)?;
-            let map = kdmd::HenonMap { a, b };
-            kdmd::generate_trajectory(&ic, &map, n_iter)
-        }
-        "logistic" => {
-            let r = get_f64(params, "r", 3.9)?;
-            let map = kdmd::LogisticMap { r };
-            kdmd::generate_trajectory(&ic, &map, n_iter)
-        }
-        _ => {
-            return Err(PyValueError::new_err(format!(
-                "unknown map: '{map_name}'. Use 'standard', 'froeschle', 'extended_standard', 'henon', or 'logistic'"
-            )))
-        }
-    };
-
+    let map = make_map(py, map_name, params)?;
+    if ic.len() != map.dim() {
+        return Err(PyValueError::new_err(format!(
+            "initial_condition has {} values but the '{map_name}' map has dimension {}",
+            ic.len(),
+            map.dim()
+        )));
+    }
+    let traj = py.allow_threads(|| kdmd::generate_trajectory(&ic, map.as_ref(), n_iter));
     Ok(faer_to_array2(&traj).into_pyarray(py))
 }
 
@@ -1087,6 +1043,1009 @@ fn hta_convergence<'py>(
 }
 
 // ============================================================================
+// Wavelet filtering
+// ============================================================================
+
+fn parse_kernel(name: &str) -> PyResult<kdmd::WaveletKernel> {
+    match name {
+        "gabor" => Ok(kdmd::WaveletKernel::Gabor),
+        "laplace" => Ok(kdmd::WaveletKernel::Laplace),
+        "shannon" => Ok(kdmd::WaveletKernel::Shannon),
+        "bspline" => Ok(kdmd::WaveletKernel::BSpline),
+        _ => Err(PyValueError::new_err(format!(
+            "unknown kernel: '{name}'. Use 'gabor', 'laplace', 'shannon', or 'bspline'"
+        ))),
+    }
+}
+
+fn parse_boundary(name: &str) -> PyResult<kdmd::Boundary> {
+    match name {
+        "valid" => Ok(kdmd::Boundary::Valid),
+        "zero_pad" => Ok(kdmd::Boundary::ZeroPad),
+        _ => Err(PyValueError::new_err(format!(
+            "unknown boundary: '{name}'. Use 'valid' or 'zero_pad'"
+        ))),
+    }
+}
+
+fn parse_method(name: &str) -> PyResult<kdmd::ConvMethod> {
+    match name {
+        "auto" => Ok(kdmd::ConvMethod::Auto),
+        "direct" => Ok(kdmd::ConvMethod::Direct),
+        "fft" => Ok(kdmd::ConvMethod::Fft),
+        _ => Err(PyValueError::new_err(format!(
+            "unknown method: '{name}'. Use 'auto', 'direct', or 'fft'"
+        ))),
+    }
+}
+
+fn method_name(method: kdmd::ConvMethod) -> &'static str {
+    match method {
+        kdmd::ConvMethod::Auto => "auto",
+        kdmd::ConvMethod::Direct => "direct",
+        kdmd::ConvMethod::Fft => "fft",
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn wavelet_config(
+    bandwidth: f64,
+    kernel: &str,
+    dt: f64,
+    half_window: Option<f64>,
+    center: bool,
+    boundary: &str,
+    method: &str,
+    stride: usize,
+    unit_gain: bool,
+) -> PyResult<kdmd::WaveletConfig> {
+    Ok(kdmd::WaveletConfig {
+        kernel: parse_kernel(kernel)?,
+        bandwidth,
+        dt,
+        half_window,
+        center,
+        boundary: parse_boundary(boundary)?,
+        method: parse_method(method)?,
+        stride,
+        unit_discrete_gain: unit_gain,
+    })
+}
+
+/// A 2D float array, or a 1D one taken as a single row.
+fn rows_from_any(y: &Bound<'_, PyAny>, name: &str) -> PyResult<faer::Mat<f64>> {
+    if let Ok(arr) = y.extract::<PyReadonlyArray2<f64>>() {
+        return Ok(mat_to_faer(&arr.as_array().to_owned()));
+    }
+    if let Ok(arr) = y.extract::<PyReadonlyArray1<f64>>() {
+        let values = arr.as_array();
+        let mut m = faer::Mat::<f64>::zeros(1, values.len());
+        for (j, &v) in values.iter().enumerate() {
+            m[(0, j)] = v;
+        }
+        return Ok(m);
+    }
+    Err(PyTypeError::new_err(format!(
+        "{name} must be a 1D or 2D numpy array of float64"
+    )))
+}
+
+/// Rows of complex values as a complex128 array (n_rows x n_cols).
+fn complex_array2(rows: &[Vec<kdmd::C64>], n_cols: usize) -> Array2<Complex64> {
+    Array2::from_shape_fn((rows.len(), n_cols), |(i, j)| {
+        Complex64::new(rows[i][j].re, rows[i][j].im)
+    })
+}
+
+/// Input sample index and time of each output column.
+fn time_axis(
+    n_out: usize,
+    first_index: usize,
+    stride: usize,
+    dt: f64,
+) -> (Array1<i64>, Array1<f64>) {
+    let index: Vec<i64> = (0..n_out)
+        .map(|c| (first_index + c * stride) as i64)
+        .collect();
+    let times: Vec<f64> = index.iter().map(|&k| k as f64 * dt).collect();
+    (Array1::from(index), Array1::from(times))
+}
+
+/// Sampled wavelet kernel for one centre frequency.
+///
+/// Parameters
+/// ----------
+/// freq : float
+///     Centre frequency in cycles per time unit.
+/// bandwidth : float
+///     Filter width in cycles per time unit.
+/// kernel : str
+///     "gabor" (default), "laplace", "shannon" or "bspline".
+/// dt : float
+///     Time between samples.
+/// half_window : float, optional
+///     Kernel half-window in time units. Default: chosen from the kernel.
+/// unit_gain : bool
+///     Rescale the sampled kernel to exactly unit gain at its centre.
+///
+/// Returns
+/// -------
+/// numpy.ndarray
+///     complex128 array of the 2M+1 taps `dt * psi(l * dt)`, l = -M..M, so
+///     that the coefficient at sample n is `sum(taps * y[n-M : n+M+1])`.
+#[pyfunction]
+#[pyo3(signature = (freq, bandwidth, *, kernel="gabor", dt=1.0, half_window=None, unit_gain=false))]
+fn wavelet_kernel<'py>(
+    py: Python<'py>,
+    freq: f64,
+    bandwidth: f64,
+    kernel: &str,
+    dt: f64,
+    half_window: Option<f64>,
+    unit_gain: bool,
+) -> PyResult<Bound<'py, PyArray1<Complex64>>> {
+    let config = wavelet_config(
+        bandwidth,
+        kernel,
+        dt,
+        half_window,
+        true,
+        "valid",
+        "auto",
+        1,
+        unit_gain,
+    )?;
+    let taps = kdmd::wavelet_kernel(freq, &config).map_err(dmd_err_to_py)?;
+    let taps: Vec<Complex64> = taps.iter().map(|c| Complex64::new(c.re, c.im)).collect();
+    Ok(Array1::from(taps).into_pyarray(py))
+}
+
+/// Filter every row of `y` onto a band around one frequency.
+///
+/// Each output row is a Koopman pseudo-eigenfunction evaluated along the
+/// trajectory: it rotates approximately as exp(2j*pi*freq*t), and its
+/// magnitude rises and falls as the selected oscillation appears and fades.
+/// A row `A*cos(2*pi*freq*t + p)` gives `(A/2)*exp(1j*(2*pi*freq*t + p))`.
+///
+/// Parameters
+/// ----------
+/// y : numpy.ndarray
+///     Data (n_obs x n_time), uniformly sampled; a 1D array is one row.
+/// freq : float
+///     Centre frequency in cycles per time unit.
+/// bandwidth : float
+///     Filter width in cycles per time unit: the standard deviation of the
+///     Gaussian for "gabor", the half-width at half-maximum for "laplace" and
+///     "bspline", the half-width for "shannon".
+/// kernel : str
+///     "gabor" (default), "laplace", "shannon" or "bspline".
+/// dt : float
+///     Time between samples.
+/// half_window : float, optional
+///     Kernel half-window in time units. Default: chosen from the kernel.
+/// center : bool
+///     Subtract each row's mean before filtering.
+/// boundary : str
+///     "valid" (default): output only where the whole kernel window lies
+///     inside the record. "zero_pad": output for every sample, treating
+///     missing samples as zero.
+/// method : str
+///     "auto" (default), "direct" or "fft". Both give the same values.
+/// stride : int
+///     Keep every `stride`-th output sample.
+/// unit_gain : bool
+///     Rescale the sampled kernel to exactly unit gain at its centre.
+///
+/// Returns
+/// -------
+/// dict
+///     "coefficients" (complex128, n_obs x n_out), "sample_index" and "times"
+///     (the input sample and time of each output column), "freq",
+///     "bandwidth", "kernel", "dt", "half_window_samples", "valid_columns"
+///     (half-open range of columns with a complete window),
+///     "effective_width", "means", "method".
+#[pyfunction]
+#[pyo3(signature = (y, freq, bandwidth, *, kernel="gabor", dt=1.0, half_window=None, center=true, boundary="valid", method="auto", stride=1, unit_gain=false))]
+#[allow(clippy::too_many_arguments)]
+fn wavelet_filter<'py>(
+    py: Python<'py>,
+    y: &Bound<'py, PyAny>,
+    freq: f64,
+    bandwidth: f64,
+    kernel: &str,
+    dt: f64,
+    half_window: Option<f64>,
+    center: bool,
+    boundary: &str,
+    method: &str,
+    stride: usize,
+    unit_gain: bool,
+) -> PyResult<Bound<'py, PyDict>> {
+    let mat = rows_from_any(y, "y")?;
+    let config = wavelet_config(
+        bandwidth,
+        kernel,
+        dt,
+        half_window,
+        center,
+        boundary,
+        method,
+        stride,
+        unit_gain,
+    )?;
+    let result = py
+        .allow_threads(|| kdmd::wavelet_filter(&mat, freq, &config))
+        .map_err(dmd_err_to_py)?;
+
+    let (index, times) = time_axis(result.n_out, result.first_index, result.stride, result.dt);
+    let dict = PyDict::new(py);
+    dict.set_item(
+        "coefficients",
+        complex_array2(&result.coefficients, result.n_out).into_pyarray(py),
+    )?;
+    dict.set_item("sample_index", index.into_pyarray(py))?;
+    dict.set_item("times", times.into_pyarray(py))?;
+    dict.set_item("freq", result.freq)?;
+    dict.set_item("bandwidth", result.bandwidth)?;
+    dict.set_item("kernel", result.kernel.name())?;
+    dict.set_item("dt", result.dt)?;
+    dict.set_item("half_window_samples", result.half_window_samples)?;
+    dict.set_item("valid_columns", result.valid_columns)?;
+    dict.set_item("effective_width", result.effective_width)?;
+    dict.set_item("means", Array1::from(result.means).into_pyarray(py))?;
+    dict.set_item("method", method_name(result.method))?;
+    Ok(dict)
+}
+
+/// Filter one signal onto bands around each of several frequencies.
+///
+/// A time-frequency picture of where each frequency is expressed. All bands
+/// share one bandwidth.
+///
+/// Parameters
+/// ----------
+/// signal : numpy.ndarray
+///     1D array, uniformly sampled.
+/// freqs : array-like
+///     Centre frequencies in cycles per time unit.
+/// bandwidth : float
+///     Filter width in cycles per time unit (see `wavelet_filter`).
+/// kernel, dt, half_window, center, boundary, method, stride, unit_gain
+///     As for `wavelet_filter`.
+///
+/// Returns
+/// -------
+/// dict
+///     "coefficients" (complex128, n_freq x n_out), "freqs", "sample_index",
+///     "times", "bandwidth", "kernel", "dt", "half_window_samples",
+///     "valid_columns", "effective_width", "mean", "method".
+#[pyfunction]
+#[pyo3(signature = (signal, freqs, bandwidth, *, kernel="gabor", dt=1.0, half_window=None, center=true, boundary="valid", method="auto", stride=1, unit_gain=false))]
+#[allow(clippy::too_many_arguments)]
+fn wavelet_scalogram<'py>(
+    py: Python<'py>,
+    signal: PyReadonlyArray1<f64>,
+    freqs: Vec<f64>,
+    bandwidth: f64,
+    kernel: &str,
+    dt: f64,
+    half_window: Option<f64>,
+    center: bool,
+    boundary: &str,
+    method: &str,
+    stride: usize,
+    unit_gain: bool,
+) -> PyResult<Bound<'py, PyDict>> {
+    let x = signal.as_array().to_vec();
+    let config = wavelet_config(
+        bandwidth,
+        kernel,
+        dt,
+        half_window,
+        center,
+        boundary,
+        method,
+        stride,
+        unit_gain,
+    )?;
+    let result = py
+        .allow_threads(|| kdmd::wavelet_scalogram(&x, &freqs, &config))
+        .map_err(dmd_err_to_py)?;
+
+    let (index, times) = time_axis(result.n_out, result.first_index, result.stride, result.dt);
+    let dict = PyDict::new(py);
+    dict.set_item(
+        "coefficients",
+        complex_array2(&result.coefficients, result.n_out).into_pyarray(py),
+    )?;
+    dict.set_item("freqs", Array1::from(result.freqs).into_pyarray(py))?;
+    dict.set_item("sample_index", index.into_pyarray(py))?;
+    dict.set_item("times", times.into_pyarray(py))?;
+    dict.set_item("bandwidth", result.bandwidth)?;
+    dict.set_item("kernel", result.kernel.name())?;
+    dict.set_item("dt", result.dt)?;
+    dict.set_item("half_window_samples", result.half_window_samples)?;
+    dict.set_item("valid_columns", result.valid_columns)?;
+    dict.set_item("effective_width", result.effective_width)?;
+    dict.set_item("mean", result.mean)?;
+    dict.set_item("method", method_name(result.method))?;
+    Ok(dict)
+}
+
+/// Split data into frequency bands that sum back to it, and sum some of them.
+///
+/// The bands are `n_bands` filters with centres evenly spaced from zero to
+/// the Nyquist frequency, both included. Together they return the data
+/// exactly, at any kernel length; a subset returns the part of the data in
+/// those bands. Band 0 is centred at zero frequency and carries the mean.
+///
+/// Parameters
+/// ----------
+/// y : numpy.ndarray
+///     Data (n_obs x n_time), uniformly sampled; a 1D array is one row.
+/// n_bands : int
+///     Number of bands, at least 2.
+/// bands : list of int, optional
+///     Indices (from 0) of the bands to sum. Default: all.
+/// kernel : str
+///     "bspline" (default) or "shannon"; other kernels do not sum to one.
+/// dt : float
+///     Time between samples.
+/// half_window : float, optional
+///     Kernel half-window in time units. Default: chosen from the kernel.
+/// center : bool
+///     Remove each row's mean before filtering; it is added back when band 0
+///     is among those chosen.
+/// boundary, method, stride
+///     As for `wavelet_filter`.
+///
+/// Returns
+/// -------
+/// dict
+///     "data" (n_obs x n_out), "bands" (those summed), "freqs" (centre of
+///     every band), "bandwidth", "sample_index", "times", "kernel", "dt",
+///     "half_window_samples", "valid_columns".
+#[pyfunction]
+#[pyo3(signature = (y, n_bands, *, bands=None, kernel="bspline", dt=1.0, half_window=None, center=true, boundary="valid", method="auto", stride=1))]
+#[allow(clippy::too_many_arguments)]
+fn wavelet_reconstruct<'py>(
+    py: Python<'py>,
+    y: &Bound<'py, PyAny>,
+    n_bands: usize,
+    bands: Option<Vec<usize>>,
+    kernel: &str,
+    dt: f64,
+    half_window: Option<f64>,
+    center: bool,
+    boundary: &str,
+    method: &str,
+    stride: usize,
+) -> PyResult<Bound<'py, PyDict>> {
+    let mat = rows_from_any(y, "y")?;
+    let mut bank =
+        kdmd::wavelet_filter_bank(n_bands, parse_kernel(kernel)?, dt).map_err(dmd_err_to_py)?;
+    bank.config.half_window = half_window;
+    bank.config.center = center;
+    bank.config.boundary = parse_boundary(boundary)?;
+    bank.config.method = parse_method(method)?;
+    bank.config.stride = stride;
+    let result = py
+        .allow_threads(|| kdmd::wavelet_reconstruct(&mat, &bank, bands.as_deref()))
+        .map_err(dmd_err_to_py)?;
+
+    let n_out = result.data.ncols();
+    let (index, times) = time_axis(n_out, result.first_index, result.stride, dt);
+    let dict = PyDict::new(py);
+    dict.set_item("data", faer_to_array2(&result.data).into_pyarray(py))?;
+    dict.set_item("bands", result.bands)?;
+    dict.set_item("freqs", Array1::from(bank.freqs).into_pyarray(py))?;
+    dict.set_item("bandwidth", bank.config.bandwidth)?;
+    dict.set_item("sample_index", index.into_pyarray(py))?;
+    dict.set_item("times", times.into_pyarray(py))?;
+    dict.set_item("kernel", bank.config.kernel.name())?;
+    dict.set_item("dt", dt)?;
+    dict.set_item("half_window_samples", result.half_window_samples)?;
+    dict.set_item("valid_columns", result.valid_columns)?;
+    Ok(dict)
+}
+
+// ============================================================================
+// Koopman Wavelet Modes
+// ============================================================================
+
+/// Koopman Wavelet Modes: the spatial pattern of each frequency band.
+///
+/// For each band, a scalar pseudo-eigenfunction carries the band's amplitude
+/// and phase in time, and a mode holds one complex coefficient per
+/// observable: its amplitude and phase relative to the others. The
+/// counterpart, for chaotic and broadband data, of a Koopman mode.
+///
+/// Compute by calling `KWM(y, freqs, bandwidth, ...)` where y is a 2D numpy
+/// array with shape (n_obs, n_time).
+#[pyclass]
+#[derive(Clone)]
+struct KWM {
+    result: kdmd::KwmResult,
+}
+
+#[pymethods]
+impl KWM {
+    /// Compute Koopman Wavelet Modes.
+    ///
+    /// Parameters
+    /// ----------
+    /// y : numpy.ndarray
+    ///     Data (n_obs x n_time), uniformly sampled.
+    /// freqs : array-like
+    ///     Centre frequency of each band in cycles per time unit, zero or
+    ///     positive.
+    /// bandwidth : float
+    ///     Filter width in cycles per time unit (see `wavelet_filter`).
+    /// kernel : str
+    ///     "gabor" (default), "laplace", "shannon" or "bspline".
+    /// dt : float
+    ///     Time between samples.
+    /// half_window : float, optional
+    ///     Kernel half-window in time units. Default: chosen from the kernel.
+    /// center : bool
+    ///     Subtract each row's mean first.
+    /// method : str
+    ///     "auto" (default), "direct" or "fft".
+    /// stride : int
+    ///     Keep every `stride`-th sample of the pseudo-eigenfunctions and of
+    ///     reconstructions. Time averages always use every sample.
+    /// unit_gain : bool
+    ///     Rescale the sampled kernel to exactly unit gain at its centre.
+    /// reference : None, "dominant", int, or array-like of float
+    ///     The scalar observable whose filtered version is each band's
+    ///     pseudo-eigenfunction. Default ("dominant"): the combination of
+    ///     rows that carries most of the band's energy. An int: that row. An
+    ///     array of n_obs weights: that weighted sum of rows.
+    /// dual : bool
+    ///     Also compute dual coefficients, whose sum over all bands is the
+    ///     least-squares fit of the data. Use when bands overlap.
+    #[new]
+    #[pyo3(signature = (y, freqs, bandwidth, *, kernel="gabor", dt=1.0, half_window=None, center=true, method="auto", stride=1, unit_gain=false, reference=None, dual=false))]
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        py: Python<'_>,
+        y: PyReadonlyArray2<f64>,
+        freqs: Vec<f64>,
+        bandwidth: f64,
+        kernel: &str,
+        dt: f64,
+        half_window: Option<f64>,
+        center: bool,
+        method: &str,
+        stride: usize,
+        unit_gain: bool,
+        reference: Option<&Bound<'_, PyAny>>,
+        dual: bool,
+    ) -> PyResult<Self> {
+        let mat = mat_to_faer(&y.as_array().to_owned());
+        let wavelet = wavelet_config(
+            bandwidth,
+            kernel,
+            dt,
+            half_window,
+            center,
+            "valid",
+            method,
+            stride,
+            unit_gain,
+        )?;
+        let reference = match reference {
+            None => kdmd::KwmReference::Dominant,
+            Some(value) => {
+                if let Ok(name) = value.extract::<String>() {
+                    if name != "dominant" {
+                        return Err(PyValueError::new_err(format!(
+                            "unknown reference: '{name}'. Use 'dominant', a row index, or an array of weights"
+                        )));
+                    }
+                    kdmd::KwmReference::Dominant
+                } else if let Ok(row) = value.extract::<usize>() {
+                    kdmd::KwmReference::Row(row)
+                } else if let Ok(weights) = value.extract::<Vec<f64>>() {
+                    kdmd::KwmReference::Weights(weights)
+                } else {
+                    return Err(PyTypeError::new_err(
+                        "reference must be 'dominant', a row index, or an array of weights",
+                    ));
+                }
+            }
+        };
+        let config = kdmd::KwmConfig {
+            wavelet,
+            reference,
+            dual,
+        };
+        let result = py
+            .allow_threads(|| kdmd::kwm(&mat, &freqs, &config))
+            .map_err(dmd_err_to_py)?;
+        Ok(KWM { result })
+    }
+
+    /// Modes (complex128, n_obs x n_bands): column k is the pattern of band k.
+    #[getter]
+    fn modes<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray2<Complex64>> {
+        complex_array2(&self.result.modes, self.result.n_bands()).into_pyarray(py)
+    }
+
+    /// Dual coefficients (complex128, n_obs x n_bands), or None without
+    /// `dual=True`.
+    #[getter]
+    fn dual_modes<'py>(&self, py: Python<'py>) -> Option<Bound<'py, PyArray2<Complex64>>> {
+        self.result
+            .dual_modes
+            .as_ref()
+            .map(|modes| complex_array2(modes, self.result.n_bands()).into_pyarray(py))
+    }
+
+    /// Pseudo-eigenfunctions (complex128, n_bands x n_out), each with unit
+    /// mean square; zero for an empty band.
+    #[getter]
+    fn pseudo_eigenfunctions<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray2<Complex64>> {
+        complex_array2(&self.result.pseudo_eigenfunctions, self.result.n_out).into_pyarray(py)
+    }
+
+    /// Root-mean-square size of each pseudo-eigenfunction before it was
+    /// normalized.
+    #[getter]
+    fn amplitudes<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f64>> {
+        Array1::from(self.result.amplitudes.clone()).into_pyarray(py)
+    }
+
+    /// Share of the data's variance in each band.
+    #[getter]
+    fn band_energy<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f64>> {
+        Array1::from(self.result.band_energy.clone()).into_pyarray(py)
+    }
+
+    /// Share of each band's filtered energy that its one pattern captures.
+    #[getter]
+    fn rank_one_fraction<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f64>> {
+        Array1::from(self.result.rank_one_fraction.clone()).into_pyarray(py)
+    }
+
+    /// Centre frequency of each band (cycles per time unit).
+    #[getter]
+    fn freqs<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f64>> {
+        Array1::from(self.result.freqs.clone()).into_pyarray(py)
+    }
+
+    #[getter]
+    fn bandwidth(&self) -> f64 {
+        self.result.bandwidth
+    }
+
+    #[getter]
+    fn kernel(&self) -> &'static str {
+        self.result.kernel.name()
+    }
+
+    #[getter]
+    fn dt(&self) -> f64 {
+        self.result.dt
+    }
+
+    /// Input sample index of each output column.
+    #[getter]
+    fn sample_index<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<i64>> {
+        let r = &self.result;
+        time_axis(r.n_out, r.first_index, r.stride, r.dt)
+            .0
+            .into_pyarray(py)
+    }
+
+    /// Time of each output column, from the first input sample.
+    #[getter]
+    fn times<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f64>> {
+        let r = &self.result;
+        time_axis(r.n_out, r.first_index, r.stride, r.dt)
+            .1
+            .into_pyarray(py)
+    }
+
+    /// Row means removed before filtering.
+    #[getter]
+    fn means<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f64>> {
+        Array1::from(self.result.means.clone()).into_pyarray(py)
+    }
+
+    #[getter]
+    fn half_window_samples(&self) -> usize {
+        self.result.half_window_samples
+    }
+
+    /// Nominal effective spectral width (cycles per time unit).
+    #[getter]
+    fn effective_width(&self) -> f64 {
+        self.result.effective_width
+    }
+
+    #[getter]
+    fn n_obs(&self) -> usize {
+        self.result.n_obs
+    }
+
+    #[getter]
+    fn n_out(&self) -> usize {
+        self.result.n_out
+    }
+
+    #[getter]
+    fn n_bands(&self) -> usize {
+        self.result.n_bands()
+    }
+
+    /// Rebuild the centred data from the modes.
+    ///
+    /// Parameters
+    /// ----------
+    /// bands : list of int, optional
+    ///     Indices (from 0) of the bands to include. Default: all.
+    ///
+    /// Returns
+    /// -------
+    /// numpy.ndarray
+    ///     (n_obs x n_out), on the columns given by `sample_index`. Add
+    ///     `means[:, None]` to compare with the data as given.
+    #[pyo3(signature = (bands=None))]
+    fn reconstruct<'py>(
+        &self,
+        py: Python<'py>,
+        bands: Option<Vec<usize>>,
+    ) -> PyResult<Bound<'py, PyArray2<f64>>> {
+        let recon = kdmd::kwm_reconstruct(&self.result, bands.as_deref()).map_err(dmd_err_to_py)?;
+        Ok(faer_to_array2(&recon).into_pyarray(py))
+    }
+
+    /// Measured relative error of the eigenfunction relation for one band
+    /// after `lag` output columns: zero for an exact eigenfunction, of order
+    /// one once coherence is lost. None if it cannot be measured.
+    #[pyo3(signature = (band, lag=1))]
+    fn evolution_error(&self, band: usize, lag: usize) -> Option<f64> {
+        self.result.evolution_error(band, lag)
+    }
+
+    /// Nominal time over which a pseudo-eigenfunction evolves as a pure
+    /// oscillation to within relative error `delta`.
+    fn coherence_time(&self, delta: f64) -> f64 {
+        self.result.coherence_time(delta)
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "KWM(n_bands={}, n_obs={}, n_out={}, kernel='{}', bandwidth={})",
+            self.result.n_bands(),
+            self.result.n_obs,
+            self.result.n_out,
+            self.result.kernel.name(),
+            self.result.bandwidth
+        )
+    }
+}
+
+// ============================================================================
+// Initial condition-frequency analysis
+// ============================================================================
+
+fn parse_direction(name: &str) -> PyResult<kdmd::CrossingDirection> {
+    match name {
+        "increasing" => Ok(kdmd::CrossingDirection::Increasing),
+        "decreasing" => Ok(kdmd::CrossingDirection::Decreasing),
+        "either" => Ok(kdmd::CrossingDirection::Either),
+        _ => Err(PyValueError::new_err(format!(
+            "unknown direction: '{name}'. Use 'increasing', 'decreasing', or 'either'"
+        ))),
+    }
+}
+
+/// Wavelet coefficients where a trajectory crosses a section.
+///
+/// The observable `signal` is filtered along the trajectory at each of
+/// `freqs`, and the coefficients are interpolated to the instants at which
+/// the trajectory passes through the plane `states[coordinate] == level`. The
+/// result says, for each initial condition on the section, how strongly each
+/// frequency is expressed there.
+///
+/// Parameters
+/// ----------
+/// states : numpy.ndarray
+///     Trajectory (n_dim x n_time), uniformly sampled.
+/// signal : numpy.ndarray
+///     Observable along the same trajectory (1D, length n_time).
+/// coordinate : int
+///     Row of `states` (from 0) that defines the plane.
+/// level : float
+///     Value of that coordinate on the plane.
+/// freqs : array-like
+///     Centre frequencies in cycles per time unit.
+/// bandwidth : float
+///     Filter width in cycles per time unit (see `wavelet_filter`).
+/// direction : str
+///     Which crossings to keep: "either" (default), or only those at which
+///     the coordinate is "increasing" or "decreasing". A Poincare section
+///     takes one direction.
+/// kernel, dt, half_window, center, method, unit_gain
+///     As for `wavelet_filter`.
+///
+/// Returns
+/// -------
+/// dict
+///     "coefficients" (complex128, n_freq x n_points), "states" (n_dim x
+///     n_points, the crossing states in order of time), "times" (of each
+///     crossing), "freqs", "bandwidth", "kernel", "dt",
+///     "half_window_samples", "effective_width", "mean".
+#[pyfunction]
+#[pyo3(signature = (states, signal, coordinate, level, freqs, bandwidth, *, direction="either", kernel="gabor", dt=1.0, half_window=None, center=true, method="auto", unit_gain=false))]
+#[allow(clippy::too_many_arguments)]
+fn iconfa_section<'py>(
+    py: Python<'py>,
+    states: PyReadonlyArray2<f64>,
+    signal: PyReadonlyArray1<f64>,
+    coordinate: usize,
+    level: f64,
+    freqs: Vec<f64>,
+    bandwidth: f64,
+    direction: &str,
+    kernel: &str,
+    dt: f64,
+    half_window: Option<f64>,
+    center: bool,
+    method: &str,
+    unit_gain: bool,
+) -> PyResult<Bound<'py, PyDict>> {
+    let mat = mat_to_faer(&states.as_array().to_owned());
+    let x = signal.as_array().to_vec();
+    let section = kdmd::Section {
+        coordinate,
+        level,
+        direction: parse_direction(direction)?,
+    };
+    let config = wavelet_config(
+        bandwidth,
+        kernel,
+        dt,
+        half_window,
+        center,
+        "valid",
+        method,
+        1,
+        unit_gain,
+    )?;
+    let result = py
+        .allow_threads(|| kdmd::iconfa_section(&mat, &x, &section, &freqs, &config))
+        .map_err(dmd_err_to_py)?;
+
+    let dict = PyDict::new(py);
+    dict.set_item(
+        "coefficients",
+        complex_array2(&result.coefficients, result.n_points).into_pyarray(py),
+    )?;
+    dict.set_item("states", faer_to_array2(&result.states).into_pyarray(py))?;
+    dict.set_item(
+        "times",
+        Array1::from(result.times.unwrap_or_default()).into_pyarray(py),
+    )?;
+    dict.set_item("freqs", Array1::from(result.freqs).into_pyarray(py))?;
+    dict.set_item("bandwidth", result.bandwidth)?;
+    dict.set_item("kernel", result.kernel.name())?;
+    dict.set_item("dt", result.dt)?;
+    dict.set_item("half_window_samples", result.half_window_samples)?;
+    dict.set_item("effective_width", result.effective_width)?;
+    dict.set_item("mean", result.means.first().copied().unwrap_or(0.0))?;
+    Ok(dict)
+}
+
+/// Wavelet coefficients at chosen initial conditions of a built-in map.
+///
+/// From each initial condition the map is iterated forward and backward by
+/// the kernel half-window, and the kernel is applied to the observable along
+/// that orbit with the initial condition at its centre.
+///
+/// The map must have an inverse that can be followed stably: the
+/// area-preserving maps ("standard", "froeschle", "extended_standard"). A
+/// dissipative system ("henon", "lorenz") expands backward in time and leaves
+/// its attractor after a short backward orbit; for those filter a forward
+/// trajectory with `wavelet_scalogram` or `iconfa_section`. "logistic" has no
+/// inverse.
+///
+/// Parameters
+/// ----------
+/// map_name : str
+///     Map name (see `generate_trajectory`).
+/// initial_conditions : numpy.ndarray
+///     One state per column (n_dim x n_points); a 1D array is one state.
+/// observable : str
+///     Observable name (see `harmonic_time_average`).
+/// freqs : array-like
+///     Centre frequencies in cycles per time unit.
+/// bandwidth : float
+///     Filter width in cycles per time unit (see `wavelet_filter`).
+/// params : dict, optional
+///     Map parameters.
+/// kernel, half_window, unit_gain
+///     As for `wavelet_filter`.
+/// dt : float, optional
+///     Time one step of the map advances. Default: 1 for a discrete map
+///     (frequencies in cycles per iteration), the sampling interval for
+///     "lorenz".
+/// center : bool
+///     Remove the mean of the observable over each orbit window.
+///
+/// Returns
+/// -------
+/// dict
+///     "coefficients" (complex128, n_freq x n_points), "states" (the initial
+///     conditions), "freqs", "bandwidth", "kernel", "dt",
+///     "half_window_samples", "effective_width", "means".
+#[pyfunction]
+#[pyo3(signature = (map_name, initial_conditions, observable, freqs, bandwidth, *, params=None, kernel="gabor", dt=None, half_window=None, center=true, unit_gain=false))]
+#[allow(clippy::too_many_arguments)]
+fn iconfa_map<'py>(
+    py: Python<'py>,
+    map_name: &str,
+    initial_conditions: &Bound<'py, PyAny>,
+    observable: &str,
+    freqs: Vec<f64>,
+    bandwidth: f64,
+    params: Option<&Bound<'py, PyDict>>,
+    kernel: &str,
+    dt: Option<f64>,
+    half_window: Option<f64>,
+    center: bool,
+    unit_gain: bool,
+) -> PyResult<Bound<'py, PyDict>> {
+    let obs = parse_observable(observable)?;
+    let map = make_map(py, map_name, params)?;
+    // A 1D array is one state: a column, where `rows_from_any` gives a row.
+    let initial = if let Ok(arr) = initial_conditions.extract::<PyReadonlyArray1<f64>>() {
+        let values = arr.as_array();
+        let mut m = faer::Mat::<f64>::zeros(values.len(), 1);
+        for (i, &v) in values.iter().enumerate() {
+            m[(i, 0)] = v;
+        }
+        m
+    } else {
+        rows_from_any(initial_conditions, "initial_conditions")?
+    };
+    let dt = match dt {
+        Some(dt) => dt,
+        None => map_time_step(map_name, params)?,
+    };
+    let config = wavelet_config(
+        bandwidth,
+        kernel,
+        dt,
+        half_window,
+        center,
+        "valid",
+        "auto",
+        1,
+        unit_gain,
+    )?;
+    let result = py
+        .allow_threads(|| kdmd::iconfa_map(map.as_ref(), &initial, &obs, &freqs, &config))
+        .map_err(dmd_err_to_py)?;
+
+    let dict = PyDict::new(py);
+    dict.set_item(
+        "coefficients",
+        complex_array2(&result.coefficients, result.n_points).into_pyarray(py),
+    )?;
+    dict.set_item("states", faer_to_array2(&result.states).into_pyarray(py))?;
+    dict.set_item("freqs", Array1::from(result.freqs).into_pyarray(py))?;
+    dict.set_item("bandwidth", result.bandwidth)?;
+    dict.set_item("kernel", result.kernel.name())?;
+    dict.set_item("dt", result.dt)?;
+    dict.set_item("half_window_samples", result.half_window_samples)?;
+    dict.set_item("effective_width", result.effective_width)?;
+    dict.set_item("means", Array1::from(result.means).into_pyarray(py))?;
+    Ok(dict)
+}
+
+/// Wavelet coefficients of one frequency over a 2D grid of initial conditions.
+///
+/// The finite-bandwidth counterpart of `mesochronic_compute`: it responds to
+/// a band around `freq`, from an orbit only as long as the kernel, and so
+/// also picks up orbits whose frequency is near `freq` without matching it.
+/// See `iconfa_map` for which maps it suits.
+///
+/// For an orbit on which the observable is `A*cos(2*pi*freq*k + p)` the
+/// coefficient is `(A/2)*exp(1j*p)`; a harmonic time average gives the
+/// complex conjugate.
+///
+/// Parameters
+/// ----------
+/// map_name : str
+///     Map name, of a map with two or more coordinates.
+/// x_range, y_range : tuple
+///     (min, max) of the grid, end points included.
+/// resolution : int
+///     Grid points per dimension.
+/// observable : str
+///     Observable name.
+/// freq : float
+///     Centre frequency in cycles per time unit.
+/// bandwidth : float
+///     Filter width in cycles per time unit (see `wavelet_filter`).
+/// params, kernel, dt, half_window, center, unit_gain
+///     As for `iconfa_map`.
+///
+/// Returns
+/// -------
+/// tuple
+///     (magnitude, phase, x_coords, y_coords); `magnitude[i, j]` belongs to
+///     the initial condition `(x_coords[i], y_coords[j])`.
+#[pyfunction]
+#[pyo3(signature = (map_name, x_range, y_range, resolution, observable, freq, bandwidth, *, params=None, kernel="gabor", dt=None, half_window=None, center=true, unit_gain=false))]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn iconfa_grid<'py>(
+    py: Python<'py>,
+    map_name: &str,
+    x_range: (f64, f64),
+    y_range: (f64, f64),
+    resolution: usize,
+    observable: &str,
+    freq: f64,
+    bandwidth: f64,
+    params: Option<&Bound<'py, PyDict>>,
+    kernel: &str,
+    dt: Option<f64>,
+    half_window: Option<f64>,
+    center: bool,
+    unit_gain: bool,
+) -> PyResult<(
+    Bound<'py, PyArray2<f64>>,
+    Bound<'py, PyArray2<f64>>,
+    Bound<'py, PyArray1<f64>>,
+    Bound<'py, PyArray1<f64>>,
+)> {
+    let obs = parse_observable(observable)?;
+    let map = make_map(py, map_name, params)?;
+    let dt = match dt {
+        Some(dt) => dt,
+        None => map_time_step(map_name, params)?,
+    };
+    let config = wavelet_config(
+        bandwidth,
+        kernel,
+        dt,
+        half_window,
+        center,
+        "valid",
+        "auto",
+        1,
+        unit_gain,
+    )?;
+    let result = py
+        .allow_threads(|| {
+            kdmd::iconfa_grid(
+                map.as_ref(),
+                x_range,
+                y_range,
+                resolution,
+                &obs,
+                freq,
+                &config,
+            )
+        })
+        .map_err(dmd_err_to_py)?;
+
+    let magnitude =
+        Array2::from_shape_fn((resolution, resolution), |(i, j)| result.magnitude[i][j]);
+    let phase = Array2::from_shape_fn((resolution, resolution), |(i, j)| result.phase[i][j]);
+    Ok((
+        magnitude.into_pyarray(py),
+        phase.into_pyarray(py),
+        Array1::from(result.x_coords).into_pyarray(py),
+        Array1::from(result.y_coords).into_pyarray(py),
+    ))
+}
+
+// ============================================================================
 // Helper functions
 // ============================================================================
 
@@ -1153,7 +2112,39 @@ fn make_map<'py>(
             let r = get_f64("r", 3.9)?;
             Ok(Box::new(kdmd::LogisticMap { r }))
         }
-        _ => Err(PyValueError::new_err(format!("unknown map: '{map_name}'"))),
+        "lorenz" => {
+            let substeps = get_f64("substeps", 10.0)?;
+            if !(substeps.is_finite() && substeps >= 1.0) {
+                return Err(PyValueError::new_err(format!(
+                    "substeps must be at least 1, got {substeps}"
+                )));
+            }
+            Ok(Box::new(kdmd::LorenzFlow {
+                sigma: get_f64("sigma", 10.0)?,
+                rho: get_f64("rho", 28.0)?,
+                beta: get_f64("beta", 8.0 / 3.0)?,
+                dt: get_f64("dt", 0.01)?,
+                substeps: substeps as usize,
+            }))
+        }
+        _ => Err(PyValueError::new_err(format!(
+            "unknown map: '{map_name}'. Use 'standard', 'froeschle', 'extended_standard', 'henon', 'logistic', or 'lorenz'"
+        ))),
+    }
+}
+
+/// Time advanced by one step of a built-in map: the sampling interval for a
+/// flow, one for a discrete map.
+fn map_time_step(map_name: &str, params: Option<&Bound<'_, PyDict>>) -> PyResult<f64> {
+    if map_name != "lorenz" {
+        return Ok(1.0);
+    }
+    match params {
+        Some(d) => match d.get_item("dt")? {
+            Some(v) => v.extract::<f64>(),
+            None => Ok(0.01),
+        },
+        None => Ok(0.01),
     }
 }
 
@@ -1169,14 +2160,22 @@ fn make_map<'py>(
 /// DMDc : DMD with control (forced linear systems)
 /// HankelDMD : Hankel (time-delay embedding) DMD
 /// GLA : Generalized Laplace Analysis
+/// KWM : Koopman Wavelet Modes
 ///
 /// Functions
 /// ---------
-/// generate_trajectory : Generate map trajectories
+/// generate_trajectory : Generate map and flow trajectories
 /// harmonic_time_average : Compute HTA
 /// mesochronic_compute : Mesochronic Harmonic Plot grid computation
 /// classify_phase_space : Classify by HTA magnitude
 /// hta_convergence : HTA convergence analysis
+/// wavelet_filter : Filter data onto a band around one frequency
+/// wavelet_scalogram : Filter one signal at many frequencies
+/// wavelet_kernel : Sampled wavelet kernel
+/// wavelet_reconstruct : Split data into bands and sum some of them
+/// iconfa_section : Wavelet coefficients on a section of a trajectory
+/// iconfa_map : Wavelet coefficients at chosen initial conditions
+/// iconfa_grid : Wavelet coefficients over a grid of initial conditions
 #[pymodule]
 fn koopman_dmd(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<DMD>()?;
@@ -1188,5 +2187,13 @@ fn koopman_dmd(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(mesochronic_compute, m)?)?;
     m.add_function(wrap_pyfunction!(classify_phase_space, m)?)?;
     m.add_function(wrap_pyfunction!(hta_convergence, m)?)?;
+    m.add_class::<KWM>()?;
+    m.add_function(wrap_pyfunction!(wavelet_kernel, m)?)?;
+    m.add_function(wrap_pyfunction!(wavelet_filter, m)?)?;
+    m.add_function(wrap_pyfunction!(wavelet_scalogram, m)?)?;
+    m.add_function(wrap_pyfunction!(wavelet_reconstruct, m)?)?;
+    m.add_function(wrap_pyfunction!(iconfa_section, m)?)?;
+    m.add_function(wrap_pyfunction!(iconfa_map, m)?)?;
+    m.add_function(wrap_pyfunction!(iconfa_grid, m)?)?;
     Ok(())
 }

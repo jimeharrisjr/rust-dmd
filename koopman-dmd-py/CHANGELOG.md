@@ -8,6 +8,39 @@ It versions independently of the [Rust crate](../CHANGELOG.md) and the R package
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-14
+
+### Added
+
+- **Wavelet filtering** (Mezić 2026) — frequency-localized Koopman
+  pseudo-eigenfunctions computed from trajectory data, for chaotic and
+  broadband signals on which single-frequency averages vanish.
+  `wavelet_filter` filters every row of an array onto a band around one
+  frequency, `wavelet_scalogram` filters one signal at many frequencies, and
+  `wavelet_kernel` returns the sampled kernel. Gabor, Laplace, Shannon and
+  B-spline kernels; coefficients are returned as `complex128` arrays.
+- `wavelet_reconstruct` — splits data into B-spline or Shannon bands that sum
+  back to it exactly, and returns the sum of any subset of them.
+- `KWM` — Koopman Wavelet Modes: for each frequency band, the spatial pattern
+  across observables and the scalar pseudo-eigenfunction that carries its
+  amplitude and phase in time. Includes `band_energy`, `rank_one_fraction`,
+  optional least-squares (`dual`) coefficients for overlapping bands,
+  `reconstruct`, `evolution_error` and `coherence_time`.
+- **Initial condition–frequency analysis** — `iconfa_section` gives wavelet
+  coefficients where a trajectory crosses a plane, `iconfa_map` at chosen
+  initial conditions of an invertible map, and `iconfa_grid` over a grid of
+  them (the finite-bandwidth counterpart of `mesochronic_compute`).
+- `"lorenz"` in `generate_trajectory` and the other functions that take a map
+  name: the Lorenz system, integrated by fourth-order Runge–Kutta and sampled
+  at a fixed interval (`params`: `sigma`, `rho`, `beta`, `dt`, `substeps`).
+
+### Changed
+
+- `generate_trajectory` raises `ValueError` when the initial condition has a
+  different number of values than the map has coordinates, rather than failing
+  inside the map.
+- The bundled Rust backend is updated to `koopman-dmd` 0.3.0.
+
 ## [0.2.0] - 2026-08-19
 
 ### Added
@@ -42,6 +75,7 @@ Initial release.
 - Prebuilt `abi3` wheels for Linux (x86_64, aarch64), macOS (x86_64, arm64), and
   Windows (x86_64), covering Python 3.9 and later with a single wheel per platform
 
-[Unreleased]: https://github.com/jimeharrisjr/rust-dmd/compare/py-v0.2.0...HEAD
+[Unreleased]: https://github.com/jimeharrisjr/rust-dmd/compare/py-v0.3.0...HEAD
+[0.3.0]: https://github.com/jimeharrisjr/rust-dmd/compare/py-v0.2.0...py-v0.3.0
 [0.2.0]: https://github.com/jimeharrisjr/rust-dmd/compare/py-v0.1.0...py-v0.2.0
 [0.1.0]: https://github.com/jimeharrisjr/rust-dmd/releases/tag/py-v0.1.0
