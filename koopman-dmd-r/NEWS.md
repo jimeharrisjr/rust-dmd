@@ -1,3 +1,39 @@
+# koopman.dmd 0.3.0
+
+* New wavelet filtering for chaotic and broadband signals, on which
+  single-frequency averages vanish (Mezic, 2026). `wavelet_filter()` filters
+  every row of a matrix onto a band around one frequency and returns complex
+  Koopman pseudo-eigenfunctions along the trajectory; `wavelet_scalogram()`
+  filters one signal at many frequencies; `wavelet_kernel()` returns the
+  sampled kernel. Gabor, Laplace, Shannon and B-spline kernels are available.
+
+* New `wavelet_reconstruct()` splits data into B-spline or Shannon bands that
+  sum back to it exactly, and returns the sum of any subset of them.
+
+* New `kwm()`: Koopman Wavelet Modes, the spatial pattern across observables
+  that goes with each frequency band, with the pseudo-eigenfunction that
+  carries its amplitude and phase in time. Reports the share of variance in
+  each band and how much of a band one pattern captures, and optionally
+  computes least-squares (dual) coefficients for overlapping bands.
+  `kwm_reconstruct()` rebuilds the data from some or all bands.
+
+* New initial condition-frequency analysis: `iconfa_section()` gives wavelet
+  coefficients where a trajectory crosses a plane, `iconfa_map()` at chosen
+  initial conditions of an invertible map, and `iconfa_grid()` over a grid of
+  them, as a finite-bandwidth counterpart of `mesochronic_compute()`.
+
+* New `lorenz_flow()`, and `"lorenz"` in `generate_trajectory()`: the Lorenz
+  system integrated by fourth-order Runge-Kutta and sampled at a fixed
+  interval.
+
+* `generate_trajectory()` now reports an initial condition whose length does
+  not match the map, and accepts map parameters given as integers, which were
+  previously ignored in favour of the defaults.
+
+* The vignette has a new section on wavelet filtering.
+
+* The bundled Rust backend is updated to 'koopman-dmd' 0.3.0.
+
 # koopman.dmd 0.2.2
 
 * References in the `Description` field now use the CRAN-required

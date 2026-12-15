@@ -273,10 +273,135 @@ table(factor(labels, levels = 1:3,
              labels = c("resonating", "chaotic", "non-resonating")))
 ```
 
+## Wavelet filtering: chaotic and broadband signals
+
+Everything above looks for pure oscillations. A chaotic system has none: its
+spectrum is continuous, so no single frequency carries energy, a harmonic time
+average tends to zero, and DMD eigenvalues do not settle as more data arrive.
+What such a system does have is *fleeting* coherence. An oscillation appears,
+lasts a few cycles, and fades.
+
+Filtering a signal onto a narrow band around a frequency, instead of onto the
+frequency itself, captures this (Mezić, 2026). The result is a Koopman
+*pseudo-eigenfunction*: a complex signal that rotates at the band frequency,
+with a magnitude that rises and falls as the oscillation comes and goes.
+
+The Lorenz system is the standard example. `generate_trajectory()` integrates
+it and samples the state every `dt` time units:
+
+```{r}
+dt <- 0.02
+lorenz <- generate_trajectory("lorenz", c(1, 1, 1), 100000, dt = dt)
+lorenz <- lorenz[, -(1:1000)]   # drop the approach to the attractor
+dim(lorenz)
+```
+
+### A time-frequency picture
+
+`wavelet_scalogram()` filters one signal at many frequencies. Frequencies and
+the bandwidth are in cycles per time unit. Here it is applied to five thousand
+samples of the `x` coordinate:
+
+```{r, fig.alt = "Scalogram of the x coordinate of a Lorenz trajectory"}
+x <- lorenz[1, ]
+s <- wavelet_scalogram(x[1:5000], freqs = seq(0.2, 2, by = 0.05),
+                       bandwidth = 0.1, dt = dt, stride = 5)
+dim(s$coefficients)
+image(s$times, s$freqs, t(Mod(s$coefficients)),
+      col = hcl.colors(64, "YlGnBu", rev = TRUE),
+      xlab = "time", ylab = "frequency", main = "|coefficient| of x")
+```
+
+There are no horizontal lines, as a periodic signal would give. Each frequency
+is expressed in bursts. The coefficients are returned only where the whole
+filter window lies inside the record, so `s$times` starts later and ends
+earlier than the data; `s$sample_index` says which sample each column belongs
+to.
+
+### Koopman Wavelet Modes
+
+With several observables, `kwm()` gives the spatial pattern that goes with each
+frequency band: one complex coefficient per observable, multiplying a single
+pseudo-eigenfunction that carries the band's amplitude and phase in time.
+
+```{r}
+k <- kwm(lorenz, freqs = c(0.65, 1.3), bandwidth = 0.1, dt = dt)
+k
+round(Mod(k$modes), 2)
+```
+
+Rows are the observables `x`, `y`, `z`, and columns the two bands. The band at
+0.65 lives in `x` and `y`, the band at 1.3 in `z`: `z` goes round once for each
+loop about either lobe of the attractor, `x` and `y` once for a loop about each
+in turn. `band_energy` is the share of the variance in each band, and
+`rank_one_fraction` the share of the band that this one pattern captures.
+
+`kwm_reconstruct()` turns modes back into data, and `wavelet_reconstruct()`
+splits data into bands that sum back to it exactly:
+
+```{r}
+bands <- wavelet_reconstruct(lorenz[, 1:5000], n_bands = 17, dt = dt)
+max(abs(bands$data - lorenz[, bands$sample_index]))
+```
+
+### Which states resonate with which frequencies
+
+A filtered observable is also a function on state space: its value at a state
+says how strongly the frequency is expressed on the trajectory through that
+state. `iconfa_section()` evaluates it where the trajectory crosses a plane.
+Below, the plane is `z = 27`, crossed downward, and the frequencies run from
+0.25 to 0.85:
+
+```{r, fig.alt = "Response on a section of the Lorenz attractor against position"}
+freqs <- seq(0.25, 0.85, by = 0.01)
+sec <- iconfa_section(lorenz, x, coordinate = 3, level = 27, freqs = freqs,
+                      bandwidth = 0.0564, direction = "decreasing", dt = dt)
+dim(sec$coefficients)
+
+# Crossings on the right-hand lobe, and the strongest response among them
+right <- sec$states[1, ] > 0
+response <- Mod(sec$coefficients[, right])
+best <- which(response == max(response), arr.ind = TRUE)
+c(frequency = freqs[best[1]], x = sec$states[1, right][best[2]])
+
+plot(sec$states[1, right], response[best[1], ], pch = 20, cex = 0.5,
+     xlab = "x on the section", ylab = "|coefficient|",
+     main = sprintf("Response at frequency %.2f", freqs[best[1]]))
+```
+
+Each column of `sec$coefficients` is one crossing, and `sec$states` holds the
+state there. The strongest response picks out one frequency and one place on
+the section. That place is the neighbourhood of the shortest unstable periodic
+orbit of the Lorenz system, a loop about each lobe in turn, which has frequency
+0.642 and crosses this section at `x` = 2.15. The orbit is not an input: a
+trajectory that passes close to it shadows it for a few cycles, and the filter
+registers those cycles. A shorter or different trajectory samples the attractor
+differently, so the position of the maximum varies a little from one to the
+next.
+
+For the area-preserving maps, which can be iterated backward as well as
+forward, `iconfa_map()` and `iconfa_grid()` evaluate the same quantity at any
+initial condition. `iconfa_grid()` is the finite-bandwidth counterpart of
+`mesochronic_compute()`: it needs an orbit only as long as the filter, and
+responds to motion near the chosen frequency as well as exactly at it.
+
+```{r, fig.alt = "Initial conditions of the standard map that respond at one third"}
+grid <- iconfa_grid("standard", c(0, 1), c(0.2, 0.45), resolution = 60,
+                    observable = "sin_2pi", freq = 1 / 3, bandwidth = 0.01,
+                    epsilon = 0.12)
+image(grid$x_coords, grid$y_coords, grid$magnitude,
+      col = hcl.colors(64, "YlGnBu", rev = TRUE),
+      xlab = "x", ylab = "p", main = "Response at one turn in three steps")
+```
+
+The bright patches are the three islands in which orbits turn once every three
+iterations.
+
 ## Where to go next
 
 - `?dmd`, `?dmdc` and `?hankel_dmd` for the full argument lists
 - `?mesochronic_compute` for the phase space tools
+- `?wavelet_filter`, `?kwm` and `?iconfa_section` for the wavelet tools
 - The Rust crate [`koopman-dmd`](https://docs.rs/koopman-dmd/) and the
   Python package [`koopman-dmd`](https://pypi.org/project/koopman-dmd/) expose
   the same functionality
@@ -300,3 +425,6 @@ functional spaces, and state-space geometry. <https://doi.org/10.48550/arXiv.200
 
 Levnajić, Z. & Mezić, I. (2014). Ergodic theory and visualization.
 <https://doi.org/10.48550/arXiv.0808.2182>
+
+Mezić, I. (2026). Fleeting coherence in chaotic dynamics.
+<https://doi.org/10.48550/arXiv.2612.16325>

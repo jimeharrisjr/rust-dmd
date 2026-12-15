@@ -101,3 +101,38 @@ rust_classify_phase_space <- function(hta_magnitudes, resonating_threshold, chao
 rust_hta_convergence <- function(map_name, initial_condition, observable, omega, n_iter, params) {
   .Call("wrap__rust_hta_convergence", map_name, initial_condition, observable, omega, n_iter, params)
 }
+
+# Wavelet filtering
+rust_wavelet_kernel <- function(freq, bandwidth, kernel, dt, half_window, unit_gain) {
+  .Call("wrap__rust_wavelet_kernel", freq, bandwidth, kernel, dt, half_window, unit_gain)
+}
+
+rust_wavelet_filter <- function(y, freq, bandwidth, kernel, dt, half_window, center, boundary, method, stride, unit_gain) {
+  .Call("wrap__rust_wavelet_filter", y, freq, bandwidth, kernel, dt, half_window, center, boundary, method, stride, unit_gain)
+}
+
+rust_wavelet_scalogram <- function(signal, freqs, bandwidth, kernel, dt, half_window, center, boundary, method, stride, unit_gain) {
+  .Call("wrap__rust_wavelet_scalogram", signal, freqs, bandwidth, kernel, dt, half_window, center, boundary, method, stride, unit_gain)
+}
+
+rust_wavelet_reconstruct <- function(y, n_bands, bands, kernel, dt, half_window, center, boundary, method, stride) {
+  .Call("wrap__rust_wavelet_reconstruct", y, n_bands, bands, kernel, dt, half_window, center, boundary, method, stride)
+}
+
+# Koopman Wavelet Modes
+rust_kwm <- function(y, freqs, bandwidth, kernel, dt, half_window, center, method, stride, unit_gain, reference_row, reference_weights, dual) {
+  .Call("wrap__rust_kwm", y, freqs, bandwidth, kernel, dt, half_window, center, method, stride, unit_gain, reference_row, reference_weights, dual)
+}
+
+# Initial condition-frequency analysis
+rust_iconfa_section <- function(states, signal, coordinate, level, direction, freqs, bandwidth, kernel, dt, half_window, center, method, unit_gain) {
+  .Call("wrap__rust_iconfa_section", states, signal, coordinate, level, direction, freqs, bandwidth, kernel, dt, half_window, center, method, unit_gain)
+}
+
+rust_iconfa_map <- function(map_name, initial_conditions, observable, freqs, bandwidth, kernel, dt, half_window, center, unit_gain, params) {
+  .Call("wrap__rust_iconfa_map", map_name, initial_conditions, observable, freqs, bandwidth, kernel, dt, half_window, center, unit_gain, params)
+}
+
+rust_iconfa_grid <- function(map_name, x_range, y_range, resolution, observable, freq, bandwidth, kernel, dt, half_window, center, unit_gain, params) {
+  .Call("wrap__rust_iconfa_grid", map_name, x_range, y_range, resolution, observable, freq, bandwidth, kernel, dt, half_window, center, unit_gain, params)
+}

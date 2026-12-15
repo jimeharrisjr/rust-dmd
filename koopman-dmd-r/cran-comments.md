@@ -1,19 +1,27 @@
 ## Submission
 
-This is a new submission of koopman.dmd 0.2.2, resubmitted after manual
-review of 0.2.1. As requested by Leonore Hochhauser, the references in the
-`Description` field now use the `authors (year) <doi:...>` form with the
-years in parentheses. This is the only change from 0.2.1 — no code was
-touched — so the check results below, obtained for 0.2.1, carry over.
+This is an update of koopman.dmd from 0.2.2 to 0.3.0.
 
-Earlier history: the Debian pretest of 0.2.0 warned in `checking compiled
-code` (`exit`, `_exit`, `abort`); 0.2.1 fixed the cause (see "checking
-compiled code", below), and its pretest passed with 1 note on both flavors.
+It adds methods for chaotic and broadband signals, following Mezic (2026)
+<doi:10.48550/arXiv.2612.16325>, which is added to the `Description` field:
+
+* wavelet filtering onto frequency bands: `wavelet_filter()`,
+  `wavelet_scalogram()`, `wavelet_kernel()`, `wavelet_reconstruct()`;
+* Koopman Wavelet Modes: `kwm()`, `kwm_reconstruct()`;
+* initial condition-frequency analysis: `iconfa_section()`, `iconfa_map()`,
+  `iconfa_grid()`;
+* the Lorenz system: `lorenz_flow()`, and `"lorenz"` in
+  `generate_trajectory()`.
+
+Existing functions are unchanged, apart from two fixes to
+`generate_trajectory()` that are listed in `NEWS.md`. The bundled Rust backend
+is updated to 'koopman-dmd' 0.3.0; its dependency tree is smaller than before
+(118 bundled crates, down from 134).
 
 ## Test environments
 
 * win-builder, R devel and R release (x86_64-w64-mingw32)
-* macOS 15 (local), R 4.4.1, aarch64
+* Debian testing (local container), R 4.6.1, x86_64 and aarch64
 * Ubuntu 24.04 (GitHub Actions), R release and R devel
 * macOS 14 (GitHub Actions), R release
 * Windows Server 2022 (GitHub Actions), R release
@@ -22,24 +30,26 @@ compiled code", below), and its pretest passed with 1 note on both flavors.
 
 | Platform | Result |
 |---|---|
-| **win-builder, R devel (r90424)** | **0 errors, 0 warnings, 1 note** |
-| **win-builder, R release (R 4.6.1)** | **0 errors, 0 warnings, 1 note** |
-| macOS 15 (local), R 4.4.1, aarch64 | 0 errors, 0 warnings* |
-| Ubuntu 24.04, R release | 0 errors, 1 warning, 0 notes |
-| Ubuntu 24.04, R devel   | 0 errors, 1 warning, 0 notes |
-| macOS 14, R release     | Status: OK |
-| Windows Server 2022, R release | Status: OK |
+| **win-builder, R devel** | 0 errors, 0 warnings, 1 note (0.2.1 tarball; re-run for 0.3.0 before submitting) |
+| **win-builder, R release** | 0 errors, 0 warnings, 1 note (0.2.1 tarball; re-run for 0.3.0 before submitting) |
+| Debian testing, R 4.6.1, x86_64 | 0 errors, 0 warnings, 1 note |
+| Debian testing, R 4.6.1, aarch64 | 0 errors, 0 warnings, 2 notes |
+| Ubuntu 24.04, R release | 0 errors, 1 warning, 0 notes (0.2.2 run; record the 0.3.0 run before submitting) |
+| Ubuntu 24.04, R devel   | 0 errors, 1 warning, 0 notes (0.2.2 run; record the 0.3.0 run before submitting) |
+| macOS 14, R release     | Status: OK (0.2.2 run; record the 0.3.0 run before submitting) |
+| Windows Server 2022, R release | Status: OK (0.2.2 run; record the 0.3.0 run before submitting) |
 
-*The local macOS run reports only environment notes ("unable to verify current
-time", HTML-tidy limitations of the system tidy) plus the notes discussed
+The Debian runs are `R CMD check --as-cran` on the submitted tarball, with the
+PDF manual built and the HTML manual validated. Their common note is
+`Skipping checking math rendering: package 'V8' unavailable`, which reflects
+the container and not the package. The second note on aarch64 is discussed
 below.
 
-The win-builder note is `checking CRAN incoming feasibility`, comprising "New
-submission" and a list of possibly misspelled words (`Brunton`, `Hankel`,
-`Koopman`, `Kutz`, `Mezic`, `Schmid`, `eigenfunction`, `mesochronic`); both
-are addressed below. The PDF and HTML manuals and the vignette all built
-cleanly on win-builder. The `checking compiled code` warning that the 0.2.0
-Debian pretest reported is fixed in 0.2.1 — see the section below.
+The win-builder note for 0.2.1 was `checking CRAN incoming feasibility`,
+comprising "New submission" and a list of possibly misspelled words
+(`Brunton`, `Hankel`, `Koopman`, `Kutz`, `Mezic`, `Schmid`, `eigenfunction`,
+`mesochronic`), addressed below. (Rewrite this paragraph from the 0.3.0
+win-builder logs before submitting.)
 
 ### Possibly misspelled words
 
@@ -78,7 +88,7 @@ MSVC toolchains) are reduced to stubs. `tools/check-vendor.sh` in the source
 repository verifies that the pruned tree still builds offline.
 
 Authorship and licensing for every bundled crate is recorded in `inst/AUTHORS`,
-and `Authors@R` credits them collectively with a `ctb` role. All 134 bundled
+and `Authors@R` credits them collectively with a `ctb` role. All 118 bundled
 crates carry permissive licences (MIT, Apache-2.0, BSD-2-Clause, Zlib,
 Unlicense, Unicode-3.0), each compatible with this package's MIT licence.
 

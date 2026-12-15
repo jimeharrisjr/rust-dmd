@@ -646,11 +646,12 @@ fn rust_gla_reconstruct(result_ptr: f64, modes_to_use: Nullable<Vec<i32>>) -> Re
 // ============================================================================
 
 fn make_map(map_name: &str, params: &List) -> std::result::Result<Box<dyn kdmd::MapFn>, Error> {
+    // A parameter may arrive as a double or as an integer (`substeps = 5L`).
     let get_f64 = |key: &str, default: f64| -> f64 {
         params
             .dollar(key)
             .ok()
-            .and_then(|v: Robj| v.as_real())
+            .and_then(|v: Robj| v.as_real().or_else(|| v.as_integer().map(f64::from)))
             .unwrap_or(default)
     };
 
@@ -674,11 +675,42 @@ fn make_map(map_name: &str, params: &List) -> std::result::Result<Box<dyn kdmd::
         "logistic" => Ok(Box::new(kdmd::LogisticMap {
             r: get_f64("r", 3.9),
         })),
+        "lorenz" => {
+            let substeps = get_f64("substeps", 10.0);
+            if !(substeps.is_finite() && substeps >= 1.0) {
+                return Err(Error::Other(format!(
+                    "substeps must be at least 1, got {substeps}"
+                )));
+            }
+            Ok(Box::new(kdmd::LorenzFlow {
+                sigma: get_f64("sigma", 10.0),
+                rho: get_f64("rho", 28.0),
+                beta: get_f64("beta", 8.0 / 3.0),
+                dt: get_f64("dt", LORENZ_DEFAULT_DT),
+                substeps: substeps as usize,
+            }))
+        }
         _ => Err(Error::Other(format!(
-            "Unknown map: '{}'. Use 'standard', 'froeschle', 'extended_standard', 'henon', or 'logistic'.",
+            "Unknown map: '{}'. Use 'standard', 'froeschle', 'extended_standard', 'henon', 'logistic', or 'lorenz'.",
             map_name
         ))),
     }
+}
+
+/// Sampling interval of the Lorenz flow when `dt` is not given.
+const LORENZ_DEFAULT_DT: f64 = 0.01;
+
+/// Time advanced by one step of a built-in map: the sampling interval for a
+/// flow, one for a discrete map.
+fn map_time_step(map_name: &str, params: &List) -> f64 {
+    if map_name != "lorenz" {
+        return 1.0;
+    }
+    params
+        .dollar("dt")
+        .ok()
+        .and_then(|v: Robj| v.as_real().or_else(|| v.as_integer().map(f64::from)))
+        .unwrap_or(LORENZ_DEFAULT_DT)
 }
 
 fn parse_observable(name: &str) -> std::result::Result<kdmd::Observable, Error> {
@@ -712,7 +744,19 @@ fn rust_generate_trajectory(
     params: List,
 ) -> Result<RMatrix<f64>> {
     let map = make_map(map_name, &params)?;
-    let traj = kdmd::generate_trajectory(&initial_condition, map.as_ref(), n_iter as usize);
+    if initial_condition.len() != map.dim() {
+        return Err(Error::Other(format!(
+            "initial_condition has {} values but the '{}' map has dimension {}",
+            initial_condition.len(),
+            map_name,
+            map.dim()
+        )));
+    }
+    let traj = kdmd::generate_trajectory(
+        &initial_condition,
+        map.as_ref(),
+        count(n_iter, "n_iter")?,
+    );
     Ok(faer_to_rmatrix(&traj))
 }
 
@@ -869,6 +913,655 @@ fn rust_hta_convergence(
 }
 
 // ============================================================================
+// Wavelet filtering
+// ============================================================================
+
+fn to_r_error(e: kdmd::DmdError) -> Error {
+    Error::Other(e.to_string())
+}
+
+fn option<T>(value: Nullable<T>) -> Option<T> {
+    match value {
+        Nullable::NotNull(v) => Some(v),
+        Nullable::Null => None,
+    }
+}
+
+/// A count passed from R as an integer.
+fn count(value: i32, name: &str) -> Result<usize> {
+    usize::try_from(value)
+        .map_err(|_| Error::Other(format!("{name} must not be negative, got {value}")))
+}
+
+/// An index passed from R, where indices start at one.
+fn index_from_r(value: i32, name: &str) -> Result<usize> {
+    if value < 1 {
+        return Err(Error::Other(format!(
+            "{name} must be at least 1, got {value}"
+        )));
+    }
+    Ok((value - 1) as usize)
+}
+
+fn indices_from_r(values: Nullable<Vec<i32>>, name: &str) -> Result<Option<Vec<usize>>> {
+    match values {
+        Nullable::NotNull(v) => v
+            .iter()
+            .map(|&i| index_from_r(i, name))
+            .collect::<Result<Vec<usize>>>()
+            .map(Some),
+        Nullable::Null => Ok(None),
+    }
+}
+
+fn parse_kernel(name: &str) -> Result<kdmd::WaveletKernel> {
+    match name {
+        "gabor" => Ok(kdmd::WaveletKernel::Gabor),
+        "laplace" => Ok(kdmd::WaveletKernel::Laplace),
+        "shannon" => Ok(kdmd::WaveletKernel::Shannon),
+        "bspline" => Ok(kdmd::WaveletKernel::BSpline),
+        _ => Err(Error::Other(format!(
+            "Unknown kernel: '{name}'. Use 'gabor', 'laplace', 'shannon', or 'bspline'."
+        ))),
+    }
+}
+
+fn parse_boundary(name: &str) -> Result<kdmd::Boundary> {
+    match name {
+        "valid" => Ok(kdmd::Boundary::Valid),
+        "zero_pad" => Ok(kdmd::Boundary::ZeroPad),
+        _ => Err(Error::Other(format!(
+            "Unknown boundary: '{name}'. Use 'valid' or 'zero_pad'."
+        ))),
+    }
+}
+
+fn parse_method(name: &str) -> Result<kdmd::ConvMethod> {
+    match name {
+        "auto" => Ok(kdmd::ConvMethod::Auto),
+        "direct" => Ok(kdmd::ConvMethod::Direct),
+        "fft" => Ok(kdmd::ConvMethod::Fft),
+        _ => Err(Error::Other(format!(
+            "Unknown method: '{name}'. Use 'auto', 'direct', or 'fft'."
+        ))),
+    }
+}
+
+fn method_name(method: kdmd::ConvMethod) -> &'static str {
+    match method {
+        kdmd::ConvMethod::Auto => "auto",
+        kdmd::ConvMethod::Direct => "direct",
+        kdmd::ConvMethod::Fft => "fft",
+    }
+}
+
+fn parse_direction(name: &str) -> Result<kdmd::CrossingDirection> {
+    match name {
+        "increasing" => Ok(kdmd::CrossingDirection::Increasing),
+        "decreasing" => Ok(kdmd::CrossingDirection::Decreasing),
+        "either" => Ok(kdmd::CrossingDirection::Either),
+        _ => Err(Error::Other(format!(
+            "Unknown direction: '{name}'. Use 'increasing', 'decreasing', or 'either'."
+        ))),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn wavelet_config(
+    bandwidth: f64,
+    kernel: &str,
+    dt: f64,
+    half_window: Nullable<f64>,
+    center: bool,
+    boundary: &str,
+    method: &str,
+    stride: i32,
+    unit_gain: bool,
+) -> Result<kdmd::WaveletConfig> {
+    Ok(kdmd::WaveletConfig {
+        kernel: parse_kernel(kernel)?,
+        bandwidth,
+        dt,
+        half_window: option(half_window),
+        center,
+        boundary: parse_boundary(boundary)?,
+        method: parse_method(method)?,
+        stride: count(stride, "stride")?,
+        unit_discrete_gain: unit_gain,
+    })
+}
+
+/// Real and imaginary parts of rows of complex values, as two numeric
+/// matrices (n_rows x n_cols). The R wrappers join them into one complex
+/// matrix.
+fn complex_parts(rows: &[Vec<kdmd::C64>], n_cols: usize) -> (RMatrix<f64>, RMatrix<f64>) {
+    let re = RMatrix::new_matrix(rows.len(), n_cols, |r, c| rows[r][c].re);
+    let im = RMatrix::new_matrix(rows.len(), n_cols, |r, c| rows[r][c].im);
+    (re, im)
+}
+
+/// Columns with a complete kernel window, as the first and last column
+/// counted from one.
+fn valid_range(valid_columns: (usize, usize)) -> Vec<i32> {
+    vec![valid_columns.0 as i32 + 1, valid_columns.1 as i32]
+}
+
+/// Sampled wavelet kernel.
+/// @param freq Centre frequency.
+/// @param bandwidth Filter width.
+/// @param kernel Character kernel name.
+/// @param dt Time between samples.
+/// @param half_window Half-window in time units, or NULL.
+/// @param unit_gain Logical, rescale to unit gain at the centre.
+/// @return List with re, im.
+#[extendr]
+fn rust_wavelet_kernel(
+    freq: f64,
+    bandwidth: f64,
+    kernel: &str,
+    dt: f64,
+    half_window: Nullable<f64>,
+    unit_gain: bool,
+) -> Result<List> {
+    let config = wavelet_config(
+        bandwidth,
+        kernel,
+        dt,
+        half_window,
+        true,
+        "valid",
+        "auto",
+        1,
+        unit_gain,
+    )?;
+    let taps = kdmd::wavelet_kernel(freq, &config).map_err(to_r_error)?;
+    let re: Vec<f64> = taps.iter().map(|c| c.re).collect();
+    let im: Vec<f64> = taps.iter().map(|c| c.im).collect();
+    Ok(list!(re = re, im = im))
+}
+
+/// Filter every row of a matrix onto a band around one frequency.
+/// @param y Numeric matrix (n_obs x n_time).
+/// @param freq Centre frequency.
+/// @param bandwidth Filter width.
+/// @param kernel Character kernel name.
+/// @param dt Time between samples.
+/// @param half_window Half-window in time units, or NULL.
+/// @param center Logical, subtract row means.
+/// @param boundary Character, "valid" or "zero_pad".
+/// @param method Character, "auto", "direct" or "fft".
+/// @param stride Integer output stride.
+/// @param unit_gain Logical, rescale to unit gain at the centre.
+/// @return List with the real and imaginary parts and metadata.
+#[extendr]
+fn rust_wavelet_filter(
+    y: RMatrix<f64>,
+    freq: f64,
+    bandwidth: f64,
+    kernel: &str,
+    dt: f64,
+    half_window: Nullable<f64>,
+    center: bool,
+    boundary: &str,
+    method: &str,
+    stride: i32,
+    unit_gain: bool,
+) -> Result<List> {
+    let mat = rmatrix_to_faer(y);
+    let config = wavelet_config(
+        bandwidth,
+        kernel,
+        dt,
+        half_window,
+        center,
+        boundary,
+        method,
+        stride,
+        unit_gain,
+    )?;
+    let result = kdmd::wavelet_filter(&mat, freq, &config).map_err(to_r_error)?;
+    let (re, im) = complex_parts(&result.coefficients, result.n_out);
+
+    Ok(list!(
+        re = re,
+        im = im,
+        first_index = result.first_index as i32 + 1,
+        stride = result.stride as i32,
+        n_out = result.n_out as i32,
+        freq = result.freq,
+        bandwidth = result.bandwidth,
+        kernel = result.kernel.name(),
+        dt = result.dt,
+        half_window_samples = result.half_window_samples as i32,
+        valid_columns = valid_range(result.valid_columns),
+        effective_width = result.effective_width,
+        means = result.means,
+        method = method_name(result.method)
+    ))
+}
+
+/// Filter one signal at several frequencies.
+/// @param signal Numeric vector.
+/// @param freqs Numeric vector of centre frequencies.
+/// @param bandwidth Filter width.
+/// @param kernel Character kernel name.
+/// @param dt Time between samples.
+/// @param half_window Half-window in time units, or NULL.
+/// @param center Logical, subtract the mean.
+/// @param boundary Character, "valid" or "zero_pad".
+/// @param method Character, "auto", "direct" or "fft".
+/// @param stride Integer output stride.
+/// @param unit_gain Logical, rescale to unit gain at the centre.
+/// @return List with the real and imaginary parts and metadata.
+#[extendr]
+fn rust_wavelet_scalogram(
+    signal: Vec<f64>,
+    freqs: Vec<f64>,
+    bandwidth: f64,
+    kernel: &str,
+    dt: f64,
+    half_window: Nullable<f64>,
+    center: bool,
+    boundary: &str,
+    method: &str,
+    stride: i32,
+    unit_gain: bool,
+) -> Result<List> {
+    let config = wavelet_config(
+        bandwidth,
+        kernel,
+        dt,
+        half_window,
+        center,
+        boundary,
+        method,
+        stride,
+        unit_gain,
+    )?;
+    let result = kdmd::wavelet_scalogram(&signal, &freqs, &config).map_err(to_r_error)?;
+    let (re, im) = complex_parts(&result.coefficients, result.n_out);
+
+    Ok(list!(
+        re = re,
+        im = im,
+        freqs = result.freqs,
+        first_index = result.first_index as i32 + 1,
+        stride = result.stride as i32,
+        n_out = result.n_out as i32,
+        bandwidth = result.bandwidth,
+        kernel = result.kernel.name(),
+        dt = result.dt,
+        half_window_samples = result.half_window_samples as i32,
+        valid_columns = valid_range(result.valid_columns),
+        effective_width = result.effective_width,
+        mean = result.mean,
+        method = method_name(result.method)
+    ))
+}
+
+/// Sum some of the bands of a filter bank that tiles the frequency axis.
+/// @param y Numeric matrix (n_obs x n_time).
+/// @param n_bands Integer number of bands.
+/// @param bands Integer vector of band indices (1-based), or NULL for all.
+/// @param kernel Character, "bspline" or "shannon".
+/// @param dt Time between samples.
+/// @param half_window Half-window in time units, or NULL.
+/// @param center Logical, remove row means before filtering.
+/// @param boundary Character, "valid" or "zero_pad".
+/// @param method Character, "auto", "direct" or "fft".
+/// @param stride Integer output stride.
+/// @return List with data and metadata.
+#[extendr]
+fn rust_wavelet_reconstruct(
+    y: RMatrix<f64>,
+    n_bands: i32,
+    bands: Nullable<Vec<i32>>,
+    kernel: &str,
+    dt: f64,
+    half_window: Nullable<f64>,
+    center: bool,
+    boundary: &str,
+    method: &str,
+    stride: i32,
+) -> Result<List> {
+    let mat = rmatrix_to_faer(y);
+    let mut bank =
+        kdmd::wavelet_filter_bank(count(n_bands, "n_bands")?, parse_kernel(kernel)?, dt)
+            .map_err(to_r_error)?;
+    bank.config.half_window = option(half_window);
+    bank.config.center = center;
+    bank.config.boundary = parse_boundary(boundary)?;
+    bank.config.method = parse_method(method)?;
+    bank.config.stride = count(stride, "stride")?;
+    let subset = indices_from_r(bands, "bands")?;
+    let result =
+        kdmd::wavelet_reconstruct(&mat, &bank, subset.as_deref()).map_err(to_r_error)?;
+
+    let chosen: Vec<i32> = result.bands.iter().map(|&b| b as i32 + 1).collect();
+    Ok(list!(
+        data = faer_to_rmatrix(&result.data),
+        bands = chosen,
+        freqs = bank.freqs.clone(),
+        bandwidth = bank.config.bandwidth,
+        first_index = result.first_index as i32 + 1,
+        stride = result.stride as i32,
+        n_out = result.data.ncols() as i32,
+        kernel = bank.config.kernel.name(),
+        dt = dt,
+        half_window_samples = result.half_window_samples as i32,
+        valid_columns = valid_range(result.valid_columns)
+    ))
+}
+
+// ============================================================================
+// Koopman Wavelet Modes
+// ============================================================================
+
+/// Compute Koopman Wavelet Modes.
+/// @param y Numeric matrix (n_obs x n_time).
+/// @param freqs Numeric vector of band centre frequencies.
+/// @param bandwidth Filter width.
+/// @param kernel Character kernel name.
+/// @param dt Time between samples.
+/// @param half_window Half-window in time units, or NULL.
+/// @param center Logical, subtract row means.
+/// @param method Character, "auto", "direct" or "fft".
+/// @param stride Integer output stride.
+/// @param unit_gain Logical, rescale to unit gain at the centre.
+/// @param reference_row Integer row (1-based) used as reference, or NULL.
+/// @param reference_weights Numeric weights of the reference, or NULL.
+/// @param dual Logical, also compute dual coefficients.
+/// @return List with the real and imaginary parts of the modes and
+///   pseudo-eigenfunctions, and metadata.
+#[extendr]
+fn rust_kwm(
+    y: RMatrix<f64>,
+    freqs: Vec<f64>,
+    bandwidth: f64,
+    kernel: &str,
+    dt: f64,
+    half_window: Nullable<f64>,
+    center: bool,
+    method: &str,
+    stride: i32,
+    unit_gain: bool,
+    reference_row: Nullable<i32>,
+    reference_weights: Nullable<Vec<f64>>,
+    dual: bool,
+) -> Result<List> {
+    let mat = rmatrix_to_faer(y);
+    let wavelet = wavelet_config(
+        bandwidth,
+        kernel,
+        dt,
+        half_window,
+        center,
+        "valid",
+        method,
+        stride,
+        unit_gain,
+    )?;
+    let reference = match (option(reference_row), option(reference_weights)) {
+        (Some(row), _) => kdmd::KwmReference::Row(index_from_r(row, "reference")?),
+        (None, Some(weights)) => kdmd::KwmReference::Weights(weights),
+        (None, None) => kdmd::KwmReference::Dominant,
+    };
+    let config = kdmd::KwmConfig {
+        wavelet,
+        reference,
+        dual,
+    };
+    let result = kdmd::kwm(&mat, &freqs, &config).map_err(to_r_error)?;
+
+    let n_bands = result.n_bands();
+    let (modes_re, modes_im) = complex_parts(&result.modes, n_bands);
+    let (dual_re, dual_im): (Robj, Robj) = match &result.dual_modes {
+        Some(modes) => {
+            let (re, im) = complex_parts(modes, n_bands);
+            (re.into(), im.into())
+        }
+        None => (().into(), ().into()),
+    };
+    let (pe_re, pe_im) = complex_parts(&result.pseudo_eigenfunctions, result.n_out);
+    // NaN where the error cannot be measured; the R wrapper makes it NA.
+    let evolution_error: Vec<f64> = (0..n_bands)
+        .map(|band| result.evolution_error(band, 1).unwrap_or(f64::NAN))
+        .collect();
+
+    Ok(list!(
+        modes_re = modes_re,
+        modes_im = modes_im,
+        dual_re = dual_re,
+        dual_im = dual_im,
+        pe_re = pe_re,
+        pe_im = pe_im,
+        amplitudes = result.amplitudes.clone(),
+        band_energy = result.band_energy.clone(),
+        rank_one_fraction = result.rank_one_fraction.clone(),
+        evolution_error = evolution_error,
+        freqs = result.freqs.clone(),
+        bandwidth = result.bandwidth,
+        kernel = result.kernel.name(),
+        dt = result.dt,
+        first_index = result.first_index as i32 + 1,
+        stride = result.stride as i32,
+        half_window_samples = result.half_window_samples as i32,
+        effective_width = result.effective_width,
+        means = result.means.clone(),
+        n_obs = result.n_obs as i32,
+        n_out = result.n_out as i32
+    ))
+}
+
+// ============================================================================
+// Initial condition-frequency analysis
+// ============================================================================
+
+/// Wavelet coefficients where a trajectory crosses a plane.
+/// @param states Numeric matrix (n_dim x n_time).
+/// @param signal Numeric vector of length n_time.
+/// @param coordinate Integer row of `states` (1-based) that defines the plane.
+/// @param level Value of that coordinate on the plane.
+/// @param direction Character, "increasing", "decreasing" or "either".
+/// @param freqs Numeric vector of centre frequencies.
+/// @param bandwidth Filter width.
+/// @param kernel Character kernel name.
+/// @param dt Time between samples.
+/// @param half_window Half-window in time units, or NULL.
+/// @param center Logical, subtract the mean of the signal.
+/// @param method Character, "auto", "direct" or "fft".
+/// @param unit_gain Logical, rescale to unit gain at the centre.
+/// @return List with the real and imaginary parts, crossing states and times.
+#[extendr]
+fn rust_iconfa_section(
+    states: RMatrix<f64>,
+    signal: Vec<f64>,
+    coordinate: i32,
+    level: f64,
+    direction: &str,
+    freqs: Vec<f64>,
+    bandwidth: f64,
+    kernel: &str,
+    dt: f64,
+    half_window: Nullable<f64>,
+    center: bool,
+    method: &str,
+    unit_gain: bool,
+) -> Result<List> {
+    let mat = rmatrix_to_faer(states);
+    let section = kdmd::Section {
+        coordinate: index_from_r(coordinate, "coordinate")?,
+        level,
+        direction: parse_direction(direction)?,
+    };
+    let config = wavelet_config(
+        bandwidth,
+        kernel,
+        dt,
+        half_window,
+        center,
+        "valid",
+        method,
+        1,
+        unit_gain,
+    )?;
+    let result =
+        kdmd::iconfa_section(&mat, &signal, &section, &freqs, &config).map_err(to_r_error)?;
+    let (re, im) = complex_parts(&result.coefficients, result.n_points);
+
+    Ok(list!(
+        re = re,
+        im = im,
+        states = faer_to_rmatrix(&result.states),
+        times = result.times.clone().unwrap_or_default(),
+        freqs = result.freqs.clone(),
+        bandwidth = result.bandwidth,
+        kernel = result.kernel.name(),
+        dt = result.dt,
+        half_window_samples = result.half_window_samples as i32,
+        effective_width = result.effective_width,
+        mean = result.means.first().copied().unwrap_or(0.0)
+    ))
+}
+
+/// Wavelet coefficients at chosen initial conditions of a built-in map.
+/// @param map_name Character map name.
+/// @param initial_conditions Numeric matrix (n_dim x n_points).
+/// @param observable Character observable name.
+/// @param freqs Numeric vector of centre frequencies.
+/// @param bandwidth Filter width.
+/// @param kernel Character kernel name.
+/// @param dt Time advanced by one step of the map, or NULL.
+/// @param half_window Half-window in time units, or NULL.
+/// @param center Logical, remove the mean over each orbit window.
+/// @param unit_gain Logical, rescale to unit gain at the centre.
+/// @param params Named list of map parameters.
+/// @return List with the real and imaginary parts and metadata.
+#[extendr]
+fn rust_iconfa_map(
+    map_name: &str,
+    initial_conditions: RMatrix<f64>,
+    observable: &str,
+    freqs: Vec<f64>,
+    bandwidth: f64,
+    kernel: &str,
+    dt: Nullable<f64>,
+    half_window: Nullable<f64>,
+    center: bool,
+    unit_gain: bool,
+    params: List,
+) -> Result<List> {
+    let obs = parse_observable(observable)?;
+    let map = make_map(map_name, &params)?;
+    let initial = rmatrix_to_faer(initial_conditions);
+    let dt = option(dt).unwrap_or_else(|| map_time_step(map_name, &params));
+    let config = wavelet_config(
+        bandwidth,
+        kernel,
+        dt,
+        half_window,
+        center,
+        "valid",
+        "auto",
+        1,
+        unit_gain,
+    )?;
+    let result = kdmd::iconfa_map(map.as_ref(), &initial, &obs, &freqs, &config)
+        .map_err(to_r_error)?;
+    let (re, im) = complex_parts(&result.coefficients, result.n_points);
+
+    Ok(list!(
+        re = re,
+        im = im,
+        states = faer_to_rmatrix(&result.states),
+        freqs = result.freqs.clone(),
+        bandwidth = result.bandwidth,
+        kernel = result.kernel.name(),
+        dt = result.dt,
+        half_window_samples = result.half_window_samples as i32,
+        effective_width = result.effective_width,
+        means = result.means.clone()
+    ))
+}
+
+/// Wavelet coefficients of one frequency over a grid of initial conditions.
+/// @param map_name Character map name.
+/// @param x_range Numeric vector c(min, max).
+/// @param y_range Numeric vector c(min, max).
+/// @param resolution Integer grid resolution.
+/// @param observable Character observable name.
+/// @param freq Centre frequency.
+/// @param bandwidth Filter width.
+/// @param kernel Character kernel name.
+/// @param dt Time advanced by one step of the map, or NULL.
+/// @param half_window Half-window in time units, or NULL.
+/// @param center Logical, remove the mean over each orbit window.
+/// @param unit_gain Logical, rescale to unit gain at the centre.
+/// @param params Named list of map parameters.
+/// @return List with magnitude, phase, x_coords, y_coords and metadata.
+#[extendr]
+fn rust_iconfa_grid(
+    map_name: &str,
+    x_range: Vec<f64>,
+    y_range: Vec<f64>,
+    resolution: i32,
+    observable: &str,
+    freq: f64,
+    bandwidth: f64,
+    kernel: &str,
+    dt: Nullable<f64>,
+    half_window: Nullable<f64>,
+    center: bool,
+    unit_gain: bool,
+    params: List,
+) -> Result<List> {
+    if x_range.len() != 2 || y_range.len() != 2 {
+        return Err(Error::Other(
+            "x_range and y_range must each be c(min, max)".into(),
+        ));
+    }
+    let obs = parse_observable(observable)?;
+    let map = make_map(map_name, &params)?;
+    let dt = option(dt).unwrap_or_else(|| map_time_step(map_name, &params));
+    let config = wavelet_config(
+        bandwidth,
+        kernel,
+        dt,
+        half_window,
+        center,
+        "valid",
+        "auto",
+        1,
+        unit_gain,
+    )?;
+    let result = kdmd::iconfa_grid(
+        map.as_ref(),
+        (x_range[0], x_range[1]),
+        (y_range[0], y_range[1]),
+        count(resolution, "resolution")?,
+        &obs,
+        freq,
+        &config,
+    )
+    .map_err(to_r_error)?;
+
+    // Entry [i, j] belongs to (x_coords[i], y_coords[j]), as `image()` expects.
+    let res = result.x_coords.len();
+    Ok(list!(
+        magnitude = RMatrix::new_matrix(res, res, |i, j| result.magnitude[i][j]),
+        phase = RMatrix::new_matrix(res, res, |i, j| result.phase[i][j]),
+        x_coords = result.x_coords.clone(),
+        y_coords = result.y_coords.clone(),
+        freq = result.freq,
+        bandwidth = result.bandwidth,
+        kernel = result.kernel.name(),
+        dt = result.dt,
+        half_window_samples = result.half_window_samples as i32,
+        effective_width = result.effective_width
+    ))
+}
+
+// ============================================================================
 // Module registration
 // ============================================================================
 
@@ -896,4 +1589,12 @@ extendr_module! {
     fn rust_mesochronic_compute;
     fn rust_classify_phase_space;
     fn rust_hta_convergence;
+    fn rust_wavelet_kernel;
+    fn rust_wavelet_filter;
+    fn rust_wavelet_scalogram;
+    fn rust_wavelet_reconstruct;
+    fn rust_kwm;
+    fn rust_iconfa_section;
+    fn rust_iconfa_map;
+    fn rust_iconfa_grid;
 }

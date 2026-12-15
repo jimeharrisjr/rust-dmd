@@ -1,10 +1,13 @@
 #' Generate a trajectory from a built-in map
 #'
 #' @param map_name Character: "standard", "froeschle", "extended_standard",
-#'   "henon", or "logistic".
+#'   "henon", "logistic", or "lorenz".
 #' @param initial_condition Numeric vector.
-#' @param n_iter Integer number of iterations.
-#' @param ... Map parameters passed as named arguments.
+#' @param n_iter Integer number of iterations. For "lorenz", the number of
+#'   samples after the first, each `dt` apart.
+#' @param ... Map parameters passed as named arguments. See the single-step
+#'   functions, such as [standard_map()] and [lorenz_flow()], for the
+#'   parameters of each map and their defaults.
 #' @return Numeric matrix (n_dim x n_iter+1).
 #'
 #' @examples
@@ -15,10 +18,15 @@
 #' # Map parameters are passed through `...`
 #' henon <- generate_trajectory("henon", c(0, 0), 100, a = 1.4, b = 0.3)
 #' logistic <- generate_trajectory("logistic", 0.5, 100, r = 3.9)
+#'
+#' # The Lorenz system, sampled every 0.02 time units
+#' lorenz <- generate_trajectory("lorenz", c(1, 1, 1), 2000, dt = 0.02)
+#' plot(lorenz[1, ], lorenz[3, ], type = "l", xlab = "x", ylab = "z")
 #' @export
 generate_trajectory <- function(map_name, initial_condition, n_iter, ...) {
   params <- list(...)
-  rust_generate_trajectory(map_name, initial_condition, as.integer(n_iter), params)
+  rust_generate_trajectory(map_name, as.numeric(initial_condition),
+                           as.integer(n_iter), params)
 }
 
 #' Standard map (Chirikov)
@@ -99,5 +107,34 @@ henon_map <- function(state, a = 1.4, b = 0.3) {
 #' @export
 logistic_map <- function(state, r = 3.9) {
   traj <- rust_generate_trajectory("logistic", state, 1L, list(r = r))
+  traj[, 2]
+}
+
+#' Lorenz flow (3D, continuous time)
+#'
+#' Advances a state of the Lorenz system
+#' `dx/dt = sigma * (y - x)`, `dy/dt = x * (rho - z) - y`,
+#' `dz/dt = x * y - beta * z` by a time `dt`, using fourth-order Runge-Kutta
+#' steps. With [generate_trajectory()] it gives the trajectory sampled every
+#' `dt` time units.
+#'
+#' @param state Numeric vector c(x, y, z).
+#' @param sigma,rho,beta Parameters of the system. The defaults are the
+#'   classic chaotic values.
+#' @param dt Time advanced, the interval between samples of a trajectory.
+#' @param substeps Number of Runge-Kutta steps that `dt` is divided into.
+#' @return Updated state vector.
+#'
+#' @examples
+#' lorenz_flow(c(1, 1, 1))
+#'
+#' # A longer interval, in more steps
+#' lorenz_flow(c(1, 1, 1), dt = 0.05, substeps = 50)
+#' @export
+lorenz_flow <- function(state, sigma = 10, rho = 28, beta = 8 / 3, dt = 0.01,
+                        substeps = 10) {
+  traj <- rust_generate_trajectory("lorenz", as.numeric(state), 1L,
+                                   list(sigma = sigma, rho = rho, beta = beta,
+                                        dt = dt, substeps = substeps))
   traj[, 2]
 }

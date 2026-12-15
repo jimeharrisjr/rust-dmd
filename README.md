@@ -337,7 +337,7 @@ cargo test --workspace
 # Python (102 tests)
 cd koopman-dmd-py && python -m pytest tests/
 
-# R (58 tests)
+# R (78 tests)
 Rscript -e 'library(koopman.dmd); testthat::test_dir("koopman-dmd-r/tests/testthat")'
 ```
 
