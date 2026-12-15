@@ -1,6 +1,6 @@
 [package]
 name = "koopman-dmd-r"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 # Matches the published koopman-dmd crate, which declares 1.85. Pinning
 # generativity 1.1.0 in Cargo.lock keeps the rest of the tree at 1.84, but our own
@@ -18,8 +18,10 @@ crate-type = ["staticlib"]
 
 [dependencies]
 extendr-api = "0.9"
-faer = "0.22"
+# Same features as the koopman-dmd crate: faer's default `npy` feature pulls in
+# pest, whose current releases need a newer compiler than `rust-version` above.
+faer = { version = "0.22", default-features = false, features = ["std", "rayon"] }
 # Registry dependency, not a path: a CRAN tarball contains only the package
 # directory, so a path escaping it cannot build. Resolved once on the maintainer's
 # machine when generating vendor.tar.xz; the submitted package builds --offline.
-koopman-dmd = "0.2"
+koopman-dmd = "0.3"

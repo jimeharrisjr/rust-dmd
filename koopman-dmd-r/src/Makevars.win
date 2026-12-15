@@ -2,7 +2,13 @@ TARGET = x86_64-pc-windows-gnu
 TARGET_DIR = ./rust/target
 LIBDIR = $(TARGET_DIR)/$(TARGET)/release
 STATLIB = $(LIBDIR)/libkoopman_dmd_r.a
-PKG_LIBS = -L$(LIBDIR) -lkoopman_dmd_r -lws2_32 -ladvapi32 -luserenv -lbcrypt -lntdll
+# -lsynchronization: from Rust 1.100 the standard library on this target needs that
+# import library for WaitOnAddress, WakeByAddressSingle and WakeByAddressAll, and
+# without the flag the link fails with undefined references to them. Earlier
+# releases did not need it: `cargo rustc -- --print native-static-libs` lists it
+# under 1.100.1 and not under 1.95. With an older Rust nothing refers to the
+# library and the linker ignores it. It has to stay after -lkoopman_dmd_r.
+PKG_LIBS = -L$(LIBDIR) -lkoopman_dmd_r -lws2_32 -ladvapi32 -luserenv -lbcrypt -lntdll -lsynchronization
 
 # Kept inside the build tree: CRAN packages must not write to the user's home.
 CARGOTMP = $(CURDIR)/.cargo

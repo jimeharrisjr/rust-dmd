@@ -8,13 +8,16 @@ generate_trajectory(map_name, initial_condition, n_iter, ...)
 }
 \arguments{
 \item{map_name}{Character: "standard", "froeschle", "extended_standard",
-"henon", or "logistic".}
+"henon", "logistic", or "lorenz".}
 
 \item{initial_condition}{Numeric vector.}
 
-\item{n_iter}{Integer number of iterations.}
+\item{n_iter}{Integer number of iterations. For "lorenz", the number of
+samples after the first, each `dt` apart.}
 
-\item{...}{Map parameters passed as named arguments.}
+\item{...}{Map parameters passed as named arguments. See the single-step
+functions, such as [standard_map()] and [lorenz_flow()], for the
+parameters of each map and their defaults.}
 }
 \value{
 Numeric matrix (n_dim x n_iter+1).
@@ -30,4 +33,8 @@ dim(traj)
 # Map parameters are passed through `...`
 henon <- generate_trajectory("henon", c(0, 0), 100, a = 1.4, b = 0.3)
 logistic <- generate_trajectory("logistic", 0.5, 100, r = 3.9)
+
+# The Lorenz system, sampled every 0.02 time units
+lorenz <- generate_trajectory("lorenz", c(1, 1, 1), 2000, dt = 0.02)
+plot(lorenz[1, ], lorenz[3, ], type = "l", xlab = "x", ylab = "z")
 }
