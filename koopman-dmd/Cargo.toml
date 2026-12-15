@@ -1,6 +1,6 @@
 [package]
 name = "koopman-dmd"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 # Floor is set by `generativity` (edition 2024), a transitive dependency of `faer`.
 # faer itself declares 1.84.0; verify with `cargo +1.85 build` on a fresh resolve before lowering.
@@ -17,7 +17,11 @@ categories = ["science", "mathematics"]
 exclude = ["tests/cross_validation.py"]
 
 [dependencies]
-faer = "0.22"
+# Only the dense linear algebra is used. faer's default `npy`, `rand` and
+# `sparse-linalg` features are left off: `npy` pulls in npyz -> py_literal -> pest,
+# whose current releases need a newer compiler than `rust-version` above, so with
+# them on a fresh `cargo add koopman-dmd` does not build on Rust 1.85.
+faer = { version = "0.22", default-features = false, features = ["std", "rayon"] }
 num-complex = "0.4"
 num-traits = "0.2"
 rayon = "1.10"
