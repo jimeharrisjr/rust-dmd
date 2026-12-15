@@ -36,6 +36,7 @@
     <a href="hankel-dmd.html">Hankel-DMD</a>
     <a href="gla.html">GLA</a>
     <a href="harmonic.html">Harmonic Analysis</a>
+    <a href="wavelet.html">Wavelet Analysis</a>
     <a href="maps.html">Dynamical Maps</a>
     <a href="analysis.html">Analysis Tools</a>
 
@@ -1821,6 +1822,722 @@ conv = <span class="fn">hta_convergence</span>(
     step=<span class="nu">500</span>,
     params={<span class="st">"epsilon"</span>: <span class="nu">0.12</span>}
 )</code></pre>
+
+    <!-- ============================================================
+         Wavelet Analysis
+         ============================================================ -->
+    <h2 id="wavelet">Wavelet Analysis</h2>
+
+    <p>Frequency-localized Koopman pseudo-eigenfunctions for chaotic and
+    broadband signals: band filtering, Koopman Wavelet Modes, filter banks,
+    and initial condition&ndash;frequency analysis. Added in 0.3.0; see the
+    <a href="wavelet.html">feature guide</a> for what the quantities mean and
+    how to choose a bandwidth. Frequencies and bandwidths are in cycles per
+    time unit throughout.</p>
+
+    <h3 id="wavelet-options">Common options</h3>
+
+    <p>The filtering functions share these keyword arguments. Each entry below lists which of them it takes.</p>
+
+    <table>
+      <thead>
+        <tr>
+          <th>Parameter</th>
+          <th>Type</th>
+          <th>Default</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>kernel</code></td>
+          <td><code>str</code></td>
+          <td><code>"gabor"</code></td>
+          <td>Filter shape: <code>"gabor"</code>, <code>"laplace"</code>, <code>"shannon"</code> or <code>"bspline"</code>.</td>
+        </tr>
+        <tr>
+          <td><code>dt</code></td>
+          <td><code>float</code></td>
+          <td><code>1.0</code></td>
+          <td>Time between samples.</td>
+        </tr>
+        <tr>
+          <td><code>half_window</code></td>
+          <td><code>float | None</code></td>
+          <td><code>None</code></td>
+          <td>Half-length of the kernel in time units. <code>None</code> chooses it from the kernel and bandwidth.</td>
+        </tr>
+        <tr>
+          <td><code>center</code></td>
+          <td><code>bool</code></td>
+          <td><code>True</code></td>
+          <td>Subtract each row's mean before filtering.</td>
+        </tr>
+        <tr>
+          <td><code>boundary</code></td>
+          <td><code>str</code></td>
+          <td><code>"valid"</code></td>
+          <td><code>"valid"</code>: output only where the whole kernel window lies inside the record. <code>"zero_pad"</code>: output for every sample, treating missing samples as zero.</td>
+        </tr>
+        <tr>
+          <td><code>method</code></td>
+          <td><code>str</code></td>
+          <td><code>"auto"</code></td>
+          <td><code>"auto"</code>, <code>"direct"</code> or <code>"fft"</code>. Both give the same values; <code>"auto"</code> picks the faster.</td>
+        </tr>
+        <tr>
+          <td><code>stride</code></td>
+          <td><code>int</code></td>
+          <td><code>1</code></td>
+          <td>Keep every <code>stride</code>-th output sample.</td>
+        </tr>
+        <tr>
+          <td><code>unit_gain</code></td>
+          <td><code>bool</code></td>
+          <td><code>False</code></td>
+          <td>Rescale the sampled kernel to exactly unit gain at its centre frequency.</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <!-- wavelet_filter -->
+    <h3 id="wavelet-filter"><code>wavelet_filter</code></h3>
+
+<pre><code><span class="fn">wavelet_filter</span>(y, freq, bandwidth, *, kernel=<span class="st">"gabor"</span>, dt=<span class="nu">1.0</span>, half_window=<span class="kw">None</span>,
+               center=<span class="kw">True</span>, boundary=<span class="st">"valid"</span>, method=<span class="st">"auto"</span>, stride=<span class="nu">1</span>, unit_gain=<span class="kw">False</span>)</code></pre>
+
+    <p>Filter every row of <code>y</code> onto a band around one frequency. Each output row is a pseudo-eigenfunction along the trajectory: it rotates at the band frequency and its magnitude follows the oscillation as it comes and goes. A row <code>A cos(2&pi;ft + p)</code> gives <code>(A/2) e<sup>i(2&pi;ft + p)</sup></code>.</p>
+
+    <table>
+      <thead>
+        <tr>
+          <th>Parameter</th>
+          <th>Type</th>
+          <th>Default</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>y</code></td>
+          <td><code>numpy.ndarray</code></td>
+          <td></td>
+          <td>Data, shape <code>(n_obs, n_time)</code>, uniformly sampled. A 1D array is one row.</td>
+        </tr>
+        <tr>
+          <td><code>freq</code></td>
+          <td><code>float</code></td>
+          <td></td>
+          <td>Centre frequency.</td>
+        </tr>
+        <tr>
+          <td><code>bandwidth</code></td>
+          <td><code>float</code></td>
+          <td></td>
+          <td>Filter width: the standard deviation of the Gaussian for <code>"gabor"</code>, the half-width at half-maximum for <code>"laplace"</code> and <code>"bspline"</code>, the half-width for <code>"shannon"</code>.</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>Also takes every <a href="#wavelet-options">common option</a>.</p>
+
+    <p><strong>Returns:</strong> <code>dict</code> with keys:</p>
+
+    <table>
+      <thead>
+        <tr>
+          <th>Key</th>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>coefficients</code></td>
+          <td><code>numpy.ndarray</code></td>
+          <td><code>complex128</code>, shape <code>(n_obs, n_out)</code>.</td>
+        </tr>
+        <tr>
+          <td><code>sample_index</code></td>
+          <td><code>numpy.ndarray</code></td>
+          <td>Column of <code>y</code> that each output column belongs to, counted from 0.</td>
+        </tr>
+        <tr>
+          <td><code>times</code></td>
+          <td><code>numpy.ndarray</code></td>
+          <td><code>sample_index * dt</code>.</td>
+        </tr>
+        <tr>
+          <td><code>freq, bandwidth, kernel, dt</code></td>
+          <td></td>
+          <td>The settings used.</td>
+        </tr>
+        <tr>
+          <td><code>half_window_samples</code></td>
+          <td><code>int</code></td>
+          <td>Kernel half-length <code>M</code> in samples; the kernel has <code>2M + 1</code> taps.</td>
+        </tr>
+        <tr>
+          <td><code>valid_columns</code></td>
+          <td><code>tuple</code></td>
+          <td><code>(start, stop)</code>: the output columns with a complete window, half-open.</td>
+        </tr>
+        <tr>
+          <td><code>effective_width</code></td>
+          <td><code>float</code></td>
+          <td>Nominal effective spectral width.</td>
+        </tr>
+        <tr>
+          <td><code>means</code></td>
+          <td><code>numpy.ndarray</code></td>
+          <td>Row means that were removed.</td>
+        </tr>
+        <tr>
+          <td><code>method</code></td>
+          <td><code>str</code></td>
+          <td>The method that was used.</td>
+        </tr>
+      </tbody>
+    </table>
+
+<pre><code><span class="kw">import</span> numpy <span class="kw">as</span> np
+<span class="kw">import</span> koopman_dmd
+
+dt = <span class="nu">0.01</span>
+t = np.<span class="fn">arange</span>(<span class="nu">4000</span>) * dt
+y = np.<span class="fn">vstack</span>([<span class="nu">1.5</span> * np.<span class="fn">cos</span>(<span class="nu">2</span> * np.pi * <span class="nu">3</span> * t + <span class="nu">0.4</span>), <span class="nu">0.5</span> * np.<span class="fn">sin</span>(<span class="nu">2</span> * np.pi * <span class="nu">3</span> * t)])
+
+result = koopman_dmd.<span class="fn">wavelet_filter</span>(y, <span class="nu">3.0</span>, <span class="nu">0.5</span>, dt=dt)
+phi = result[<span class="st">"coefficients"</span>]              <span class="cm"># complex, shape (2, n_out)</span>
+<span class="fn">print</span>(np.<span class="fn">abs</span>(phi).<span class="fn">mean</span>(axis=<span class="nu">1</span>))           <span class="cm"># [0.75 0.25]: half of each amplitude</span></code></pre>
+
+    <!-- wavelet_scalogram -->
+    <h3 id="wavelet-scalogram"><code>wavelet_scalogram</code></h3>
+
+<pre><code><span class="fn">wavelet_scalogram</span>(signal, freqs, bandwidth, *, kernel=<span class="st">"gabor"</span>, dt=<span class="nu">1.0</span>, half_window=<span class="kw">None</span>,
+                  center=<span class="kw">True</span>, boundary=<span class="st">"valid"</span>, method=<span class="st">"auto"</span>, stride=<span class="nu">1</span>, unit_gain=<span class="kw">False</span>)</code></pre>
+
+    <p>Filter one signal onto bands around each of several frequencies, all with the same bandwidth. Row <code>k</code> of the result is what <code>wavelet_filter</code> gives for <code>freqs[k]</code>.</p>
+
+    <table>
+      <thead>
+        <tr>
+          <th>Parameter</th>
+          <th>Type</th>
+          <th>Default</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>signal</code></td>
+          <td><code>numpy.ndarray</code></td>
+          <td></td>
+          <td>1D array, uniformly sampled.</td>
+        </tr>
+        <tr>
+          <td><code>freqs</code></td>
+          <td><code>array-like</code></td>
+          <td></td>
+          <td>Centre frequencies.</td>
+        </tr>
+        <tr>
+          <td><code>bandwidth</code></td>
+          <td><code>float</code></td>
+          <td></td>
+          <td>Filter width, as for <code>wavelet_filter</code>.</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>Also takes every <a href="#wavelet-options">common option</a>.</p>
+
+    <p><strong>Returns:</strong> <code>dict</code> with <code>coefficients</code> (<code>complex128</code>, shape <code>(n_freq, n_out)</code>), <code>freqs</code>, <code>mean</code> (the mean that was removed), and <code>sample_index</code>, <code>times</code>, <code>bandwidth</code>, <code>kernel</code>, <code>dt</code>, <code>half_window_samples</code>, <code>valid_columns</code>, <code>effective_width</code> and <code>method</code> as for <code>wavelet_filter</code>.</p>
+
+    <!-- wavelet_kernel -->
+    <h3 id="wavelet-kernel"><code>wavelet_kernel</code></h3>
+
+<pre><code><span class="fn">wavelet_kernel</span>(freq, bandwidth, *, kernel=<span class="st">"gabor"</span>, dt=<span class="nu">1.0</span>, half_window=<span class="kw">None</span>, unit_gain=<span class="kw">False</span>)</code></pre>
+
+    <p>The filter taps that <code>wavelet_filter</code> applies. Returns a <code>complex128</code> array of length <code>2M + 1</code>; the coefficient at sample <code>n</code> is <code>sum(taps * y[n - M : n + M + 1])</code>.</p>
+
+    <!-- wavelet_reconstruct -->
+    <h3 id="wavelet-reconstruct"><code>wavelet_reconstruct</code></h3>
+
+<pre><code><span class="fn">wavelet_reconstruct</span>(y, n_bands, *, bands=<span class="kw">None</span>, kernel=<span class="st">"bspline"</span>, dt=<span class="nu">1.0</span>, half_window=<span class="kw">None</span>,
+                    center=<span class="kw">True</span>, boundary=<span class="st">"valid"</span>, method=<span class="st">"auto"</span>, stride=<span class="nu">1</span>)</code></pre>
+
+    <p>Split data into <code>n_bands</code> bands whose centres are evenly spaced from zero to the Nyquist frequency, and return the sum of some of them. All bands together return the data exactly; a subset returns the part of the data in those bands. Band 0 is centred at zero frequency and carries the mean.</p>
+
+    <table>
+      <thead>
+        <tr>
+          <th>Parameter</th>
+          <th>Type</th>
+          <th>Default</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>y</code></td>
+          <td><code>numpy.ndarray</code></td>
+          <td></td>
+          <td>Data, shape <code>(n_obs, n_time)</code>. A 1D array is one row.</td>
+        </tr>
+        <tr>
+          <td><code>n_bands</code></td>
+          <td><code>int</code></td>
+          <td></td>
+          <td>Number of bands, at least 2.</td>
+        </tr>
+        <tr>
+          <td><code>bands</code></td>
+          <td><code>list[int] | None</code></td>
+          <td><code>None</code></td>
+          <td>Indices, from 0, of the bands to sum. <code>None</code> sums all.</td>
+        </tr>
+        <tr>
+          <td><code>kernel</code></td>
+          <td><code>str</code></td>
+          <td><code>"bspline"</code></td>
+          <td><code>"bspline"</code> or <code>"shannon"</code>. Other kernels do not sum to one.</td>
+        </tr>
+        <tr>
+          <td><code>center</code></td>
+          <td><code>bool</code></td>
+          <td><code>True</code></td>
+          <td>Remove each row's mean before filtering. It is added back when band 0 is among those chosen.</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>Also takes <code>dt</code>, <code>half_window</code>, <code>boundary</code>, <code>method</code> and <code>stride</code> from the <a href="#wavelet-options">common options</a>.</p>
+
+    <p><strong>Returns:</strong> <code>dict</code> with <code>data</code> (real, shape <code>(n_obs, n_out)</code>), <code>bands</code> (those summed), <code>freqs</code> (centre of every band), <code>bandwidth</code>, <code>sample_index</code>, <code>times</code>, <code>kernel</code>, <code>dt</code>, <code>half_window_samples</code> and <code>valid_columns</code>.</p>
+
+    <!-- KWM -->
+    <h3 id="kwm"><code>KWM</code></h3>
+
+<pre><code><span class="fn">KWM</span>(y, freqs, bandwidth, *, kernel=<span class="st">"gabor"</span>, dt=<span class="nu">1.0</span>, half_window=<span class="kw">None</span>, center=<span class="kw">True</span>,
+    method=<span class="st">"auto"</span>, stride=<span class="nu">1</span>, unit_gain=<span class="kw">False</span>, reference=<span class="kw">None</span>, dual=<span class="kw">False</span>)</code></pre>
+
+    <p>Koopman Wavelet Modes. For each band, a scalar pseudo-eigenfunction carries the band's amplitude and phase in time, and a mode holds one complex coefficient per observable. As with the other classes, the computation happens in the constructor.</p>
+
+    <table>
+      <thead>
+        <tr>
+          <th>Parameter</th>
+          <th>Type</th>
+          <th>Default</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>y</code></td>
+          <td><code>numpy.ndarray</code></td>
+          <td></td>
+          <td>Data, shape <code>(n_obs, n_time)</code>, uniformly sampled.</td>
+        </tr>
+        <tr>
+          <td><code>freqs</code></td>
+          <td><code>array-like</code></td>
+          <td></td>
+          <td>Centre frequency of each band, zero or positive.</td>
+        </tr>
+        <tr>
+          <td><code>bandwidth</code></td>
+          <td><code>float</code></td>
+          <td></td>
+          <td>Filter width, as for <code>wavelet_filter</code>.</td>
+        </tr>
+        <tr>
+          <td><code>stride</code></td>
+          <td><code>int</code></td>
+          <td><code>1</code></td>
+          <td>Keep every <code>stride</code>-th sample of the pseudo-eigenfunctions and of reconstructions. Time averages always use every sample.</td>
+        </tr>
+        <tr>
+          <td><code>reference</code></td>
+          <td><code>None | str | int | array-like</code></td>
+          <td><code>None</code></td>
+          <td>The scalar observable whose filtered version is each pseudo-eigenfunction. <code>None</code> or <code>"dominant"</code>: the combination of rows that carries most of the band's energy. An <code>int</code>: that row. An array of <code>n_obs</code> weights: that weighted sum of rows.</td>
+        </tr>
+        <tr>
+          <td><code>dual</code></td>
+          <td><code>bool</code></td>
+          <td><code>False</code></td>
+          <td>Also compute dual coefficients, whose sum over all bands is the least-squares fit of the data. Use when bands overlap.</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>Also takes <code>kernel</code>, <code>dt</code>, <code>half_window</code>, <code>center</code>, <code>method</code> and <code>unit_gain</code> from the <a href="#wavelet-options">common options</a>.</p>
+
+    <p><strong>Properties:</strong></p>
+
+    <table>
+      <thead>
+        <tr>
+          <th>Property</th>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>modes</code></td>
+          <td><code>numpy.ndarray</code></td>
+          <td><code>complex128</code>, shape <code>(n_obs, n_bands)</code>. Column <code>k</code> is the pattern of band <code>k</code>.</td>
+        </tr>
+        <tr>
+          <td><code>dual_modes</code></td>
+          <td><code>numpy.ndarray | None</code></td>
+          <td>Dual coefficients in the same layout; <code>None</code> without <code>dual=True</code>.</td>
+        </tr>
+        <tr>
+          <td><code>pseudo_eigenfunctions</code></td>
+          <td><code>numpy.ndarray</code></td>
+          <td><code>complex128</code>, shape <code>(n_bands, n_out)</code>, each row with unit mean square.</td>
+        </tr>
+        <tr>
+          <td><code>amplitudes</code></td>
+          <td><code>numpy.ndarray</code></td>
+          <td>Root-mean-square size of each pseudo-eigenfunction before it was scaled.</td>
+        </tr>
+        <tr>
+          <td><code>band_energy</code></td>
+          <td><code>numpy.ndarray</code></td>
+          <td>Share of the data's variance in each band.</td>
+        </tr>
+        <tr>
+          <td><code>rank_one_fraction</code></td>
+          <td><code>numpy.ndarray</code></td>
+          <td>Share of each band's filtered energy that its one pattern captures.</td>
+        </tr>
+        <tr>
+          <td><code>freqs</code></td>
+          <td><code>numpy.ndarray</code></td>
+          <td>Centre frequency of each band.</td>
+        </tr>
+        <tr>
+          <td><code>sample_index, times</code></td>
+          <td><code>numpy.ndarray</code></td>
+          <td>Column of <code>y</code>, from 0, and time of each output column.</td>
+        </tr>
+        <tr>
+          <td><code>means</code></td>
+          <td><code>numpy.ndarray</code></td>
+          <td>Row means that were removed.</td>
+        </tr>
+        <tr>
+          <td><code>bandwidth, kernel, dt</code></td>
+          <td></td>
+          <td>The settings used.</td>
+        </tr>
+        <tr>
+          <td><code>half_window_samples, effective_width</code></td>
+          <td></td>
+          <td>As for <code>wavelet_filter</code>.</td>
+        </tr>
+        <tr>
+          <td><code>n_obs, n_out, n_bands</code></td>
+          <td><code>int</code></td>
+          <td>Numbers of observables, output samples and bands.</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p><strong>Methods:</strong></p>
+
+    <table>
+      <thead>
+        <tr>
+          <th>Method</th>
+          <th>Returns</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>reconstruct(bands=None)</code></td>
+          <td>Real array, shape <code>(n_obs, n_out)</code>: the part of the centred data in the chosen bands (indices from 0; all by default). Add <code>means[:, None]</code> to compare with the data as given.</td>
+        </tr>
+        <tr>
+          <td><code>evolution_error(band, lag=1)</code></td>
+          <td>Measured relative error of the eigenfunction relation for one band after <code>lag</code> output columns: near zero for a clean oscillation, of order one once coherence is lost. <code>None</code> if it cannot be measured.</td>
+        </tr>
+        <tr>
+          <td><code>coherence_time(delta)</code></td>
+          <td>Nominal time over which a pseudo-eigenfunction evolves as a pure oscillation to within relative error <code>delta</code>.</td>
+        </tr>
+      </tbody>
+    </table>
+
+<pre><code>kwm = koopman_dmd.<span class="fn">KWM</span>(y, [<span class="nu">3.0</span>], <span class="nu">0.5</span>, dt=dt)
+
+kwm.modes                     <span class="cm"># complex, shape (2, 1)</span>
+kwm.band_energy               <span class="cm"># [1.]: all of the variance is in this band</span>
+kwm.rank_one_fraction         <span class="cm"># [1.]: and it is one pattern</span>
+rebuilt = kwm.<span class="fn">reconstruct</span>()   <span class="cm"># shape (2, n_out)</span></code></pre>
+
+    <!-- iconfa_section -->
+    <h3 id="iconfa-section"><code>iconfa_section</code></h3>
+
+<pre><code><span class="fn">iconfa_section</span>(states, signal, coordinate, level, freqs, bandwidth, *, direction=<span class="st">"either"</span>,
+               kernel=<span class="st">"gabor"</span>, dt=<span class="nu">1.0</span>, half_window=<span class="kw">None</span>, center=<span class="kw">True</span>, method=<span class="st">"auto"</span>,
+               unit_gain=<span class="kw">False</span>)</code></pre>
+
+    <p>Wavelet coefficients of <code>signal</code> at the instants where a trajectory crosses the plane <code>states[coordinate] == level</code>. Crossing times, states and coefficients are interpolated between samples. Only crossings whose whole kernel window lies inside the record are returned.</p>
+
+    <table>
+      <thead>
+        <tr>
+          <th>Parameter</th>
+          <th>Type</th>
+          <th>Default</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>states</code></td>
+          <td><code>numpy.ndarray</code></td>
+          <td></td>
+          <td>Trajectory, shape <code>(n_dim, n_time)</code>, uniformly sampled.</td>
+        </tr>
+        <tr>
+          <td><code>signal</code></td>
+          <td><code>numpy.ndarray</code></td>
+          <td></td>
+          <td>Observable along the same trajectory, length <code>n_time</code>.</td>
+        </tr>
+        <tr>
+          <td><code>coordinate</code></td>
+          <td><code>int</code></td>
+          <td></td>
+          <td>Row of <code>states</code>, from 0, that defines the plane.</td>
+        </tr>
+        <tr>
+          <td><code>level</code></td>
+          <td><code>float</code></td>
+          <td></td>
+          <td>Value of that coordinate on the plane.</td>
+        </tr>
+        <tr>
+          <td><code>freqs</code></td>
+          <td><code>array-like</code></td>
+          <td></td>
+          <td>Centre frequencies.</td>
+        </tr>
+        <tr>
+          <td><code>bandwidth</code></td>
+          <td><code>float</code></td>
+          <td></td>
+          <td>Filter width, as for <code>wavelet_filter</code>.</td>
+        </tr>
+        <tr>
+          <td><code>direction</code></td>
+          <td><code>str</code></td>
+          <td><code>"either"</code></td>
+          <td>Which crossings to keep: <code>"either"</code>, or only those at which the coordinate is <code>"increasing"</code> or <code>"decreasing"</code>.</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>Also takes <code>kernel</code>, <code>dt</code>, <code>half_window</code>, <code>center</code>, <code>method</code> and <code>unit_gain</code> from the <a href="#wavelet-options">common options</a>.</p>
+
+    <p><strong>Returns:</strong> <code>dict</code> with keys:</p>
+
+    <table>
+      <thead>
+        <tr>
+          <th>Key</th>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>coefficients</code></td>
+          <td><code>numpy.ndarray</code></td>
+          <td><code>complex128</code>, shape <code>(n_freq, n_points)</code>: one column per crossing.</td>
+        </tr>
+        <tr>
+          <td><code>states</code></td>
+          <td><code>numpy.ndarray</code></td>
+          <td>State at each crossing, shape <code>(n_dim, n_points)</code>, in order of time.</td>
+        </tr>
+        <tr>
+          <td><code>times</code></td>
+          <td><code>numpy.ndarray</code></td>
+          <td>Time of each crossing, from zero at the first sample.</td>
+        </tr>
+        <tr>
+          <td><code>mean</code></td>
+          <td><code>float</code></td>
+          <td>Mean of the signal that was removed.</td>
+        </tr>
+        <tr>
+          <td><code>freqs, bandwidth, kernel, dt, half_window_samples, effective_width</code></td>
+          <td></td>
+          <td>As for <code>wavelet_scalogram</code>.</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <!-- iconfa_map -->
+    <h3 id="iconfa-map"><code>iconfa_map</code></h3>
+
+<pre><code><span class="fn">iconfa_map</span>(map_name, initial_conditions, observable, freqs, bandwidth, *, params=<span class="kw">None</span>,
+           kernel=<span class="st">"gabor"</span>, dt=<span class="kw">None</span>, half_window=<span class="kw">None</span>, center=<span class="kw">True</span>, unit_gain=<span class="kw">False</span>)</code></pre>
+
+    <p>Wavelet coefficients at chosen initial conditions of a built-in map. From each one the map is iterated forward and backward by the kernel half-window, and the kernel is applied to the observable along that orbit.</p>
+
+    <div class="info-box warn">
+      <strong>The map must be invertible and conservative.</strong> <code>"standard"</code>, <code>"froeschle"</code> and <code>"extended_standard"</code> qualify. <code>"henon"</code> and <code>"lorenz"</code> leave their attractors when iterated backward, and <code>"logistic"</code> has no inverse: those raise <code>ValueError</code>. Filter a forward trajectory with <code>wavelet_scalogram</code> or <code>iconfa_section</code> instead.
+    </div>
+
+    <table>
+      <thead>
+        <tr>
+          <th>Parameter</th>
+          <th>Type</th>
+          <th>Default</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>map_name</code></td>
+          <td><code>str</code></td>
+          <td></td>
+          <td>Name of the map, as for <code>generate_trajectory</code>.</td>
+        </tr>
+        <tr>
+          <td><code>initial_conditions</code></td>
+          <td><code>numpy.ndarray</code></td>
+          <td></td>
+          <td>One state per column, shape <code>(n_dim, n_points)</code>. A 1D array is one state.</td>
+        </tr>
+        <tr>
+          <td><code>observable</code></td>
+          <td><code>str</code></td>
+          <td></td>
+          <td>Observable name, as for <code>harmonic_time_average</code>.</td>
+        </tr>
+        <tr>
+          <td><code>freqs</code></td>
+          <td><code>array-like</code></td>
+          <td></td>
+          <td>Centre frequencies, in cycles per iteration unless <code>dt</code> is given.</td>
+        </tr>
+        <tr>
+          <td><code>bandwidth</code></td>
+          <td><code>float</code></td>
+          <td></td>
+          <td>Filter width.</td>
+        </tr>
+        <tr>
+          <td><code>params</code></td>
+          <td><code>dict | None</code></td>
+          <td><code>None</code></td>
+          <td>Map parameters.</td>
+        </tr>
+        <tr>
+          <td><code>dt</code></td>
+          <td><code>float | None</code></td>
+          <td><code>None</code></td>
+          <td>Time that one step of the map advances. <code>None</code>: 1 for a discrete map, the sampling interval for a flow.</td>
+        </tr>
+        <tr>
+          <td><code>center</code></td>
+          <td><code>bool</code></td>
+          <td><code>True</code></td>
+          <td>Remove the mean of the observable over each orbit window.</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>Also takes <code>kernel</code>, <code>half_window</code> and <code>unit_gain</code> from the <a href="#wavelet-options">common options</a>.</p>
+
+    <p><strong>Returns:</strong> <code>dict</code> with <code>coefficients</code> (<code>complex128</code>, shape <code>(n_freq, n_points)</code>), <code>states</code> (the initial conditions), <code>means</code> (the mean over each orbit window), and <code>freqs</code>, <code>bandwidth</code>, <code>kernel</code>, <code>dt</code>, <code>half_window_samples</code>, <code>effective_width</code>.</p>
+
+    <!-- iconfa_grid -->
+    <h3 id="iconfa-grid"><code>iconfa_grid</code></h3>
+
+<pre><code><span class="fn">iconfa_grid</span>(map_name, x_range, y_range, resolution, observable, freq, bandwidth, *,
+            params=<span class="kw">None</span>, kernel=<span class="st">"gabor"</span>, dt=<span class="kw">None</span>, half_window=<span class="kw">None</span>, center=<span class="kw">True</span>,
+            unit_gain=<span class="kw">False</span>)</code></pre>
+
+    <p><code>iconfa_map</code> for one frequency on a regular grid over the first two coordinates of a map: the finite-bandwidth counterpart of <code>mesochronic_compute</code>. The same restriction on maps applies.</p>
+
+    <table>
+      <thead>
+        <tr>
+          <th>Parameter</th>
+          <th>Type</th>
+          <th>Default</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>map_name</code></td>
+          <td><code>str</code></td>
+          <td></td>
+          <td>Name of a map with two or more coordinates.</td>
+        </tr>
+        <tr>
+          <td><code>x_range, y_range</code></td>
+          <td><code>tuple</code></td>
+          <td></td>
+          <td><code>(min, max)</code> of the grid; the end points are on it.</td>
+        </tr>
+        <tr>
+          <td><code>resolution</code></td>
+          <td><code>int</code></td>
+          <td></td>
+          <td>Grid points per dimension.</td>
+        </tr>
+        <tr>
+          <td><code>observable</code></td>
+          <td><code>str</code></td>
+          <td></td>
+          <td>Observable name.</td>
+        </tr>
+        <tr>
+          <td><code>freq</code></td>
+          <td><code>float</code></td>
+          <td></td>
+          <td>Centre frequency.</td>
+        </tr>
+        <tr>
+          <td><code>bandwidth</code></td>
+          <td><code>float</code></td>
+          <td></td>
+          <td>Filter width.</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>The keyword arguments are those of <code>iconfa_map</code>.</p>
+
+    <p><strong>Returns:</strong> <code>tuple</code> <code>(magnitude, phase, x_coords, y_coords)</code>. <code>magnitude[i, j]</code> and <code>phase[i, j]</code> belong to the initial condition <code>(x_coords[i], y_coords[j])</code>.</p>
+
+<pre><code>magnitude, phase, x_coords, y_coords = koopman_dmd.<span class="fn">iconfa_grid</span>(
+    <span class="st">"standard"</span>, (<span class="nu">0.0</span>, <span class="nu">1.0</span>), (<span class="nu">0.0</span>, <span class="nu">0.5</span>), <span class="nu">160</span>, <span class="st">"sin_2pi"</span>, <span class="nu">1</span> / <span class="nu">3</span>, <span class="nu">0.01</span>,
+    params={<span class="st">"epsilon"</span>: <span class="nu">0.12</span>},
+)</code></pre>
+
+    <h3 id="lorenz"><code>"lorenz"</code> in <code>generate_trajectory</code></h3>
+
+    <p><code>generate_trajectory</code> also accepts <code>"lorenz"</code>: the Lorenz system, integrated by fourth-order Runge&ndash;Kutta and sampled at a fixed interval. <code>n_iter</code> is then the number of samples after the first. <code>params</code> keys: <code>sigma</code> (10), <code>rho</code> (28), <code>beta</code> (8/3), <code>dt</code> (0.01, the time between samples) and <code>substeps</code> (10, Runge&ndash;Kutta steps per sample).</p>
+
+<pre><code>states = koopman_dmd.<span class="fn">generate_trajectory</span>(
+    <span class="st">"lorenz"</span>, np.<span class="fn">array</span>([<span class="nu">1.0</span>, <span class="nu">1.0</span>, <span class="nu">1.0</span>]), <span class="nu">10_000</span>, {<span class="st">"dt"</span>: <span class="nu">0.02</span>}
+)                              <span class="cm"># shape (3, 10001)</span></code></pre>
+
 
     <!-- ============================================================
          Complete Examples

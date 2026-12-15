@@ -272,3 +272,160 @@ mtext("Method Comparison: Out-of-Sample Prediction", outer = TRUE, cex = 1.1, fo
 dev.off()
 
 cat("All plots generated in", outdir, "\n")
+
+# =============================================================================
+# WAVELET FIGURES (koopman.dmd >= 0.3.0)
+#
+# Colours: one blue ramp, light to dark, wherever colour shows a magnitude;
+# blue and orange where it tells two series apart. Text stays in the text inks.
+# =============================================================================
+ink         <- "#191919"
+ink_soft    <- "#666666"
+grid_col    <- "#e6e6e6"
+series_blue <- "#257de0"
+series_org  <- "#f47230"
+seq_blue    <- colorRampPalette(c("#ffffff", "#cce3fd", "#84b9f3", "#338ced",
+                                  "#1757ac", "#0e3d7e"))(64)
+
+# A vertical key for an image drawn with `seq_blue` over `zlim`.
+colour_key <- function(zlim, label) {
+  par(mar = c(4, 0.5, 3, 3.6))
+  z <- matrix(seq(zlim[1], zlim[2], length.out = 64), nrow = 1)
+  image(1, z[1, ], z, col = seq_blue, axes = FALSE, xlab = "", ylab = "")
+  axis(4, las = 1, cex.axis = 0.8, col = ink_soft, col.axis = ink_soft)
+  mtext(label, side = 4, line = 2.5, cex = 0.8, col = ink_soft)
+  box(col = ink_soft)
+}
+
+# One long Lorenz trajectory, sampled every 0.02 time units, for all of them
+lz_dt <- 0.02
+lorenz <- generate_trajectory("lorenz", c(1, 1, 1), 300000, dt = lz_dt)
+lorenz <- lorenz[, -(1:1000)]
+lz_x <- lorenz[1, ]
+
+# =============================================================================
+# Plot 11: Wavelet scalogram of a chaotic signal
+# =============================================================================
+png(file.path(outdir, "wavelet_scalogram.png"), width = 900, height = 620, res = 120)
+n_show <- 6000
+sc <- wavelet_scalogram(lz_x[1:n_show], freqs = seq(0.2, 2, by = 0.025),
+                        bandwidth = 0.1, dt = lz_dt, stride = 4)
+sc_mag <- Mod(sc$coefficients)
+layout(matrix(c(1, 2, 3, 4), nrow = 2, byrow = TRUE),
+       widths = c(1, 0.16), heights = c(0.42, 0.58))
+par(mar = c(1, 4, 3, 1), col.axis = ink_soft, col.lab = ink, fg = ink_soft)
+t_show <- (seq_len(n_show) - 1) * lz_dt
+plot(t_show, lz_x[1:n_show], type = "l", col = series_blue, lwd = 1.2,
+     xaxt = "n", xlab = "", ylab = "x", xaxs = "i", las = 1,
+     main = "Lorenz system: x(t) and its wavelet scalogram", col.main = ink)
+rect(min(sc$times), par("usr")[3], max(sc$times), par("usr")[4],
+     border = NA, col = adjustcolor(series_blue, alpha.f = 0.06))
+plot.new()
+par(mar = c(4, 4, 0.5, 1))
+image(sc$times, sc$freqs, t(sc_mag), col = seq_blue, zlim = c(0, max(sc_mag)),
+      xlim = range(t_show), xaxs = "i", las = 1,
+      xlab = "Time", ylab = "Frequency (cycles per time unit)")
+box(col = ink_soft)
+par(mar = c(4, 0.5, 0.5, 3.6))
+z <- matrix(seq(0, max(sc_mag), length.out = 64), nrow = 1)
+image(1, z[1, ], z, col = seq_blue, axes = FALSE, xlab = "", ylab = "")
+axis(4, las = 1, cex.axis = 0.8, col = ink_soft, col.axis = ink_soft)
+mtext("|coefficient|", side = 4, line = 2.5, cex = 0.8, col = ink_soft)
+box(col = ink_soft)
+dev.off()
+
+# =============================================================================
+# Plot 12: Koopman Wavelet Modes of the Lorenz system
+# =============================================================================
+png(file.path(outdir, "kwm_lorenz.png"), width = 900, height = 420, res = 120)
+km <- kwm(lorenz[, 1:100000], freqs = c(0.65, 1.3), bandwidth = 0.1,
+          dt = lz_dt, stride = 5)
+par(mfrow = c(1, 2), mar = c(4, 4, 3, 1), col.axis = ink_soft, col.lab = ink,
+    fg = ink_soft)
+bars <- barplot(t(Mod(km$modes)), beside = TRUE, names.arg = c("x", "y", "z"),
+                col = c(series_blue, series_org), border = "white", las = 1,
+                ylim = c(0, 1.25 * max(Mod(km$modes))),
+                xlab = "Observable", ylab = "|mode coefficient|",
+                main = "Modes", col.main = ink)
+legend("topleft", c("band at 0.65", "band at 1.3"), fill = c(series_blue, series_org),
+       border = "white", bty = "n", cex = 0.85, text.col = ink)
+window <- km$times > 100 & km$times < 160
+pe <- Mod(km$pseudo_eigenfunctions[, window])
+plot(km$times[window], pe[1, ], type = "l", col = series_blue, lwd = 2, las = 1,
+     ylim = c(0, 1.15 * max(pe)), xlab = "Time", ylab = "|pseudo-eigenfunction|",
+     main = "When each band is active", col.main = ink)
+lines(km$times[window], pe[2, ], col = series_org, lwd = 2)
+legend("topleft", c("band at 0.65", "band at 1.3"), col = c(series_blue, series_org),
+       lwd = 2, bty = "n", cex = 0.85, text.col = ink, horiz = TRUE)
+dev.off()
+
+# =============================================================================
+# Plot 13: ICON-FA on a section of the Lorenz attractor
+# =============================================================================
+png(file.path(outdir, "iconfa_lorenz_section.png"), width = 900, height = 460, res = 120)
+sec_freqs <- seq(0.25, 0.85, by = 0.01)
+sec <- iconfa_section(lorenz, lz_x, coordinate = 3, level = 27, freqs = sec_freqs,
+                      bandwidth = 0.0564, direction = "decreasing", dt = lz_dt)
+right <- sec$states[1, ] > 0
+sec_x <- sec$states[1, right]
+sec_mag <- Mod(sec$coefficients[, right])
+best <- which(sec_mag == max(sec_mag), arr.ind = TRUE)
+
+# Mean response in cells of (position on the section, frequency)
+x_breaks <- seq(0, 6, by = 0.15)
+x_mid <- head(x_breaks, -1) + diff(x_breaks) / 2
+cell <- cut(sec_x, x_breaks)
+cell_mean <- t(apply(sec_mag, 1, function(row) tapply(row, cell, mean)))
+
+# The shortest unstable periodic orbit, one loop about each lobe: its
+# frequency and where it crosses this section (from the literature; it is
+# not an input to the analysis)
+orbit <- c(x = 2.147, freq = 0.642)
+
+layout(matrix(1:4, nrow = 1), widths = c(1, 0.17, 0.07, 0.9))
+par(mar = c(4, 4, 3, 0.5), col.axis = ink_soft, col.lab = ink, fg = ink_soft)
+image(x_mid, sec_freqs, t(cell_mean), col = seq_blue, zlim = c(0, max(cell_mean, na.rm = TRUE)),
+      las = 1, xlab = "x where the trajectory crosses z = 27",
+      ylab = "Frequency (cycles per time unit)",
+      main = "Mean response on the section", col.main = ink)
+box(col = ink_soft)
+points(orbit["x"], orbit["freq"], pch = 21, cex = 2.2, lwd = 2, col = series_org, bg = NA)
+text(orbit["x"] + 0.25, orbit["freq"] + 0.045, "shortest periodic orbit",
+     adj = 0, cex = 0.95, col = ink)
+colour_key(c(0, max(cell_mean, na.rm = TRUE)), "mean |coefficient|")
+par(mar = c(0, 0, 0, 0))
+plot.new()   # space between the key and the next panel's axis title
+par(mar = c(4, 4, 3, 1))
+plot(sec_x, sec_mag[best[1], ], pch = 20, cex = 0.45, col = adjustcolor(series_blue, 0.55),
+     las = 1, xlab = "x where the trajectory crosses z = 27", ylab = "|coefficient|",
+     main = sprintf("Response at frequency %.2f", sec_freqs[best[1]]), col.main = ink)
+abline(v = orbit["x"], col = series_org, lwd = 1.5, lty = 2)
+dev.off()
+cat(sprintf("ICON-FA section: %d crossings on the right lobe; strongest |phi| = %.3f at frequency %.2f, x = %.3f\n",
+            sum(right), max(sec_mag), sec_freqs[best[1]], sec_x[best[2]]))
+
+# =============================================================================
+# Plot 14: ICON-FA on a grid, beside the harmonic time average
+# =============================================================================
+png(file.path(outdir, "iconfa_standard_grid.png"), width = 900, height = 430, res = 120)
+res_grid <- 160
+ig <- iconfa_grid("standard", c(0, 1), c(0, 0.5), resolution = res_grid,
+                  observable = "sin_2pi", freq = 1 / 3, bandwidth = 0.01,
+                  epsilon = 0.12)
+# A harmonic time average over an orbit of the same length as the kernel
+orbit_len <- 2 * ig$half_window_samples + 1
+mh <- mesochronic_compute("standard", c(0, 1), c(0, 0.5), res_grid, "sin_2pi",
+                          1 / 3, orbit_len, epsilon = 0.12)
+zmax <- max(ig$magnitude, mh$hta_matrix)
+layout(matrix(1:3, nrow = 1), widths = c(1, 1, 0.17))
+par(mar = c(4, 4, 3, 0.5), col.axis = ink_soft, col.lab = ink, fg = ink_soft)
+image(mh$x_coords, mh$y_coords, mh$hta_matrix, col = seq_blue, zlim = c(0, zmax),
+      las = 1, xlab = "x", ylab = "p", col.main = ink,
+      main = sprintf("Harmonic time average, %d steps", orbit_len))
+box(col = ink_soft)
+image(ig$x_coords, ig$y_coords, ig$magnitude, col = seq_blue, zlim = c(0, zmax),
+      las = 1, xlab = "x", ylab = "p", col.main = ink,
+      main = sprintf("Wavelet coefficient, %d steps", orbit_len))
+box(col = ink_soft)
+colour_key(c(0, zmax), "magnitude at frequency 1/3")
+dev.off()

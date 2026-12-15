@@ -33,6 +33,7 @@
     <a href="hankel-dmd.html">Hankel-DMD</a>
     <a href="gla.html">GLA</a>
     <a href="harmonic.html">Harmonic Analysis</a>
+    <a href="wavelet.html">Wavelet Analysis</a>
     <a href="maps.html">Dynamical Maps</a>
     <a href="analysis.html">Analysis Tools</a>
 
@@ -65,7 +66,8 @@
       <a href="#gla">GLA</a> --
       <a href="#harmonic-analysis">Harmonic Analysis</a> --
       <a href="#maps">Maps</a> --
-      <a href="#mesochronic">Mesochronic</a>
+      <a href="#mesochronic">Mesochronic</a> --
+      <a href="#wavelet">Wavelet Analysis</a>
     </div>
 
     <!-- ============================================================
@@ -1697,6 +1699,463 @@
     <span class="nu">0.0</span>,
     <span class="nu">5000</span>,
 )?;</code></pre>
+
+    <!-- ============================================================
+         Wavelet Analysis
+         ============================================================ -->
+    <h2 id="wavelet">Wavelet Analysis</h2>
+
+    <p>Frequency-localized Koopman pseudo-eigenfunctions for chaotic and
+    broadband signals: band filtering, Koopman Wavelet Modes, filter banks,
+    and initial condition&ndash;frequency analysis. Added in 0.3.0; see the
+    <a href="wavelet.html">feature guide</a> for what the quantities mean and
+    how to choose a bandwidth. Frequencies and bandwidths are in cycles per
+    time unit throughout.</p>
+
+    <h3>WaveletConfig</h3>
+    <p>Settings shared by every wavelet function. <code>WaveletConfig::new(bandwidth)</code> gives a Gabor kernel, <code>dt = 1</code>, centring on, the valid boundary, automatic method and stride 1; override fields with struct update syntax.</p>
+
+<pre><code><span class="kw">pub</span> <span class="kw">struct</span> <span class="ty">WaveletConfig</span> {
+    <span class="kw">pub</span> kernel: <span class="ty">WaveletKernel</span>,
+    <span class="kw">pub</span> bandwidth: <span class="ty">f64</span>,
+    <span class="kw">pub</span> dt: <span class="ty">f64</span>,
+    <span class="kw">pub</span> half_window: <span class="ty">Option</span>&lt;<span class="ty">f64</span>&gt;,
+    <span class="kw">pub</span> center: <span class="ty">bool</span>,
+    <span class="kw">pub</span> boundary: <span class="ty">Boundary</span>,
+    <span class="kw">pub</span> method: <span class="ty">ConvMethod</span>,
+    <span class="kw">pub</span> stride: <span class="ty">usize</span>,
+    <span class="kw">pub</span> unit_discrete_gain: <span class="ty">bool</span>,
+}</code></pre>
+
+    <table class="param-table">
+      <thead>
+        <tr>
+          <th>Field</th>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>kernel</code></td>
+          <td><code>WaveletKernel</code></td>
+          <td><code>Gabor</code> (Gaussian filter), <code>Laplace</code> (Lorentzian), <code>Shannon</code> (ideal band-pass) or <code>BSpline</code> (triangle).</td>
+        </tr>
+        <tr>
+          <td><code>bandwidth</code></td>
+          <td><code>f64</code></td>
+          <td>Filter width in cycles per time unit: the standard deviation for <code>Gabor</code>, the half-width at half-maximum for <code>Laplace</code> and <code>BSpline</code>, the half-width for <code>Shannon</code>.</td>
+        </tr>
+        <tr>
+          <td><code>dt</code></td>
+          <td><code>f64</code></td>
+          <td>Time between samples.</td>
+        </tr>
+        <tr>
+          <td><code>half_window</code></td>
+          <td><code>Option&lt;f64&gt;</code></td>
+          <td>Kernel half-length in time units; <code>None</code> uses <code>WaveletKernel::default_half_window</code>.</td>
+        </tr>
+        <tr>
+          <td><code>center</code></td>
+          <td><code>bool</code></td>
+          <td>Subtract each row's mean before filtering.</td>
+        </tr>
+        <tr>
+          <td><code>boundary</code></td>
+          <td><code>Boundary</code></td>
+          <td><code>Valid</code>: output only where the whole window lies inside the record. <code>ZeroPad</code>: every sample, missing ones as zero.</td>
+        </tr>
+        <tr>
+          <td><code>method</code></td>
+          <td><code>ConvMethod</code></td>
+          <td><code>Auto</code>, <code>Direct</code> or <code>Fft</code>. Both give the same values.</td>
+        </tr>
+        <tr>
+          <td><code>stride</code></td>
+          <td><code>usize</code></td>
+          <td>Keep every <code>stride</code>-th output sample.</td>
+        </tr>
+        <tr>
+          <td><code>unit_discrete_gain</code></td>
+          <td><code>bool</code></td>
+          <td>Rescale the sampled kernel to exactly unit gain at its centre frequency.</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p><code>WaveletKernel</code> also provides <code>gain(offset, bandwidth)</code> (the filter's value away from its centre), <code>bandwidth_from_hwhm(hwhm)</code> (to compare kernels at equal resolution), <code>effective_width(bandwidth)</code> and <code>default_half_window(bandwidth)</code>.</p>
+
+    <h3>wavelet_filter</h3>
+    <p>Filter every row of a matrix onto a band around one frequency.</p>
+
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn">wavelet_filter</span>(
+    y: &amp;<span class="ty">Mat</span>&lt;<span class="ty">f64</span>&gt;,
+    freq: <span class="ty">f64</span>,
+    config: &amp;<span class="ty">WaveletConfig</span>,
+) -&gt; <span class="ty">Result</span>&lt;<span class="ty">WaveletFilterResult</span>, <span class="ty">DmdError</span>&gt;</code></pre>
+
+    <table class="param-table">
+      <thead>
+        <tr>
+          <th>Parameter</th>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>y</code></td>
+          <td><code>&amp;Mat&lt;f64&gt;</code></td>
+          <td>Data, n_obs &times; n_time, uniformly sampled.</td>
+        </tr>
+        <tr>
+          <td><code>freq</code></td>
+          <td><code>f64</code></td>
+          <td>Centre frequency in cycles per time unit.</td>
+        </tr>
+        <tr>
+          <td><code>config</code></td>
+          <td><code>&amp;WaveletConfig</code></td>
+          <td>Kernel, bandwidth, sampling and edge settings.</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p><code>WaveletFilterResult</code> holds <code>coefficients</code> (<code>Vec&lt;Vec&lt;C64&gt;&gt;</code>, n_obs &times; n_out), <code>freq</code>, <code>bandwidth</code>, <code>kernel</code>, <code>dt</code>, <code>first_index</code>, <code>stride</code>, <code>half_window_samples</code>, <code>valid_columns</code> (half-open range of columns with a complete window), <code>effective_width</code>, <code>means</code>, <code>n_obs</code>, <code>n_out</code> and <code>method</code>. Its methods:</p>
+
+    <table class="param-table">
+      <thead>
+        <tr>
+          <th>Method</th>
+          <th>Returns</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>sample_index(column) -&gt; usize</code></td>
+          <td>Input sample that an output column belongs to.</td>
+        </tr>
+        <tr>
+          <td><code>time(column) -&gt; f64</code></td>
+          <td>Its time, from zero at the first input sample.</td>
+        </tr>
+        <tr>
+          <td><code>coherence_time(delta) -&gt; f64</code></td>
+          <td>Nominal time over which the coefficients evolve as a pure oscillation to within relative error <code>delta</code>.</td>
+        </tr>
+        <tr>
+          <td><code>evolution_error(row, lag) -&gt; Option&lt;f64&gt;</code></td>
+          <td>Measured relative error of the eigenfunction relation for one row after <code>lag</code> output columns.</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h3>wavelet_scalogram</h3>
+    <p>Filter one signal at several frequencies. Returns a <code>ScalogramResult</code>, laid out like <code>WaveletFilterResult</code> with one row of <code>coefficients</code> per frequency, <code>freqs</code> in place of <code>freq</code>, and <code>mean</code> in place of <code>means</code>.</p>
+
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn">wavelet_scalogram</span>(
+    signal: &amp;[<span class="ty">f64</span>],
+    freqs: &amp;[<span class="ty">f64</span>],
+    config: &amp;<span class="ty">WaveletConfig</span>,
+) -&gt; <span class="ty">Result</span>&lt;<span class="ty">ScalogramResult</span>, <span class="ty">DmdError</span>&gt;</code></pre>
+
+    <h3>wavelet_kernel</h3>
+    <p>The sampled kernel <code>dt &middot; &psi;(&#8467; dt)</code>, <code>&#8467; = &minus;M..M</code>, that the filter applies.</p>
+
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn">wavelet_kernel</span>(freq: <span class="ty">f64</span>, config: &amp;<span class="ty">WaveletConfig</span>) -&gt; <span class="ty">Result</span>&lt;<span class="ty">Vec</span>&lt;<span class="ty">C64</span>&gt;, <span class="ty">DmdError</span>&gt;</code></pre>
+
+    <h3>kwm</h3>
+    <p>Koopman Wavelet Modes of trajectory data for a set of bands.</p>
+
+<pre><code><span class="kw">pub</span> <span class="kw">struct</span> <span class="ty">KwmConfig</span> {
+    <span class="kw">pub</span> wavelet: <span class="ty">WaveletConfig</span>,
+    <span class="kw">pub</span> reference: <span class="ty">KwmReference</span>,
+    <span class="kw">pub</span> dual: <span class="ty">bool</span>,
+}
+
+<span class="kw">pub</span> <span class="kw">enum</span> <span class="ty">KwmReference</span> {
+    <span class="ty">Row</span>(<span class="ty">usize</span>),
+    <span class="ty">Weights</span>(<span class="ty">Vec</span>&lt;<span class="ty">f64</span>&gt;),
+    <span class="ty">Dominant</span>,
+}
+
+<span class="kw">pub</span> <span class="kw">fn</span> <span class="fn">kwm</span>(y: &amp;<span class="ty">Mat</span>&lt;<span class="ty">f64</span>&gt;, freqs: &amp;[<span class="ty">f64</span>], config: &amp;<span class="ty">KwmConfig</span>) -&gt; <span class="ty">Result</span>&lt;<span class="ty">KwmResult</span>, <span class="ty">DmdError</span>&gt;</code></pre>
+
+    <table class="param-table">
+      <thead>
+        <tr>
+          <th>Parameter</th>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>y</code></td>
+          <td><code>&amp;Mat&lt;f64&gt;</code></td>
+          <td>Data, n_obs &times; n_time, uniformly sampled.</td>
+        </tr>
+        <tr>
+          <td><code>freqs</code></td>
+          <td><code>&amp;[f64]</code></td>
+          <td>Centre frequency of each band, zero or positive.</td>
+        </tr>
+        <tr>
+          <td><code>config</code></td>
+          <td><code>&amp;KwmConfig</code></td>
+          <td><code>KwmConfig::new(wavelet)</code> gives the dominant reference and no dual coefficients. The boundary must be <code>Boundary::Valid</code>.</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>Fields of <code>KwmResult</code>:</p>
+
+    <table class="param-table">
+      <thead>
+        <tr>
+          <th>Field</th>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>modes</code></td>
+          <td><code>Vec&lt;Vec&lt;C64&gt;&gt;</code></td>
+          <td>n_obs &times; n_band. <code>modes[a][k]</code> is the coefficient of observable <code>a</code> in band <code>k</code>; <code>mode(k)</code> returns one band's column.</td>
+        </tr>
+        <tr>
+          <td><code>dual_modes</code></td>
+          <td><code>Option&lt;Vec&lt;Vec&lt;C64&gt;&gt;&gt;</code></td>
+          <td>Dual coefficients, when <code>dual</code> is set.</td>
+        </tr>
+        <tr>
+          <td><code>pseudo_eigenfunctions</code></td>
+          <td><code>Vec&lt;Vec&lt;C64&gt;&gt;</code></td>
+          <td>n_band &times; n_out, each scaled to unit mean square.</td>
+        </tr>
+        <tr>
+          <td><code>amplitudes</code></td>
+          <td><code>Vec&lt;f64&gt;</code></td>
+          <td>Root-mean-square size of each pseudo-eigenfunction before it was scaled; zero marks an empty band.</td>
+        </tr>
+        <tr>
+          <td><code>band_energy</code></td>
+          <td><code>Vec&lt;f64&gt;</code></td>
+          <td>Share of the data's variance that passes each band's filter.</td>
+        </tr>
+        <tr>
+          <td><code>rank_one_fraction</code></td>
+          <td><code>Vec&lt;f64&gt;</code></td>
+          <td>Share of each band's filtered energy that lies along its pseudo-eigenfunction.</td>
+        </tr>
+        <tr>
+          <td><code>freqs, bandwidth, kernel, dt</code></td>
+          <td></td>
+          <td>The settings used.</td>
+        </tr>
+        <tr>
+          <td><code>first_index, stride, half_window_samples</code></td>
+          <td><code>usize</code></td>
+          <td>Where the output columns sit in the input; see <code>sample_index</code> and <code>time</code>.</td>
+        </tr>
+        <tr>
+          <td><code>effective_width, means, n_obs, n_out</code></td>
+          <td></td>
+          <td>As for <code>WaveletFilterResult</code>.</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>Methods: <code>n_bands()</code>, <code>mode(band)</code>, <code>sample_index(column)</code>, <code>time(column)</code>, <code>coherence_time(delta)</code> and <code>evolution_error(band, lag)</code>.</p>
+
+    <h3>kwm_reconstruct</h3>
+    <p>The part of the centred data in some or all bands, on the output columns of the result. Add <code>result.means[a]</code> to row <code>a</code> to compare with the data as given.</p>
+
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn">kwm_reconstruct</span>(result: &amp;<span class="ty">KwmResult</span>, bands: <span class="ty">Option</span>&lt;&amp;[<span class="ty">usize</span>]&gt;) -&gt; <span class="ty">Result</span>&lt;<span class="ty">Mat</span>&lt;<span class="ty">f64</span>&gt;, <span class="ty">DmdError</span>&gt;</code></pre>
+
+    <h3>Filter banks</h3>
+    <p><code>wavelet_filter_bank</code> builds bands that tile the frequency axis from zero to the Nyquist frequency (<code>BSpline</code> or <code>Shannon</code> only), and <code>wavelet_reconstruct</code> sums the band-filtered data over some or all of them. All bands together return the data exactly.</p>
+
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn">wavelet_filter_bank</span>(
+    n_bands: <span class="ty">usize</span>,
+    kernel: <span class="ty">WaveletKernel</span>,
+    dt: <span class="ty">f64</span>,
+) -&gt; <span class="ty">Result</span>&lt;<span class="ty">FilterBank</span>, <span class="ty">DmdError</span>&gt;
+
+<span class="kw">pub</span> <span class="kw">fn</span> <span class="fn">wavelet_reconstruct</span>(
+    y: &amp;<span class="ty">Mat</span>&lt;<span class="ty">f64</span>&gt;,
+    bank: &amp;<span class="ty">FilterBank</span>,
+    bands: <span class="ty">Option</span>&lt;&amp;[<span class="ty">usize</span>]&gt;,
+) -&gt; <span class="ty">Result</span>&lt;<span class="ty">WaveletReconstruction</span>, <span class="ty">DmdError</span>&gt;</code></pre>
+
+    <p><code>FilterBank</code> has public <code>freqs</code>, <code>weights</code> and <code>config</code>; <code>FilterBank::new(freqs, config)</code> builds one from chosen centre frequencies, and <code>response(freq, bands)</code> gives the summed gain of a set of bands at a frequency, which is one wherever they reconstruct exactly. <code>WaveletReconstruction</code> holds <code>data</code> (<code>Mat&lt;f64&gt;</code>), <code>bands</code>, <code>first_index</code>, <code>stride</code>, <code>half_window_samples</code>, <code>valid_columns</code>, and a <code>sample_index(column)</code> method.</p>
+
+    <h3>iconfa_section</h3>
+    <p>Wavelet coefficients of an observable at the instants where a trajectory crosses a plane, interpolated between samples.</p>
+
+<pre><code><span class="kw">pub</span> <span class="kw">struct</span> <span class="ty">Section</span> {
+    <span class="kw">pub</span> coordinate: <span class="ty">usize</span>,
+    <span class="kw">pub</span> level: <span class="ty">f64</span>,
+    <span class="kw">pub</span> direction: <span class="ty">CrossingDirection</span>,   <span class="cm">// Increasing, Decreasing or Either</span>
+}
+
+<span class="kw">pub</span> <span class="kw">fn</span> <span class="fn">iconfa_section</span>(
+    states: &amp;<span class="ty">Mat</span>&lt;<span class="ty">f64</span>&gt;,
+    signal: &amp;[<span class="ty">f64</span>],
+    section: &amp;<span class="ty">Section</span>,
+    freqs: &amp;[<span class="ty">f64</span>],
+    config: &amp;<span class="ty">WaveletConfig</span>,
+) -&gt; <span class="ty">Result</span>&lt;<span class="ty">IconfaResult</span>, <span class="ty">DmdError</span>&gt;</code></pre>
+
+    <table class="param-table">
+      <thead>
+        <tr>
+          <th>Parameter</th>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>states</code></td>
+          <td><code>&amp;Mat&lt;f64&gt;</code></td>
+          <td>Trajectory, n_dim &times; n_time, uniformly sampled.</td>
+        </tr>
+        <tr>
+          <td><code>signal</code></td>
+          <td><code>&amp;[f64]</code></td>
+          <td>Observable along the same trajectory.</td>
+        </tr>
+        <tr>
+          <td><code>section</code></td>
+          <td><code>&amp;Section</code></td>
+          <td>The plane <code>states[coordinate] == level</code> and which crossings to keep.</td>
+        </tr>
+        <tr>
+          <td><code>freqs</code></td>
+          <td><code>&amp;[f64]</code></td>
+          <td>Centre frequencies.</td>
+        </tr>
+        <tr>
+          <td><code>config</code></td>
+          <td><code>&amp;WaveletConfig</code></td>
+          <td>The boundary must be <code>Boundary::Valid</code>; <code>stride</code> is not used.</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>Fields of <code>IconfaResult</code>:</p>
+
+    <table class="param-table">
+      <thead>
+        <tr>
+          <th>Field</th>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>coefficients</code></td>
+          <td><code>Vec&lt;Vec&lt;C64&gt;&gt;</code></td>
+          <td>n_freq &times; n_points; <code>magnitudes()</code> returns their sizes.</td>
+        </tr>
+        <tr>
+          <td><code>states</code></td>
+          <td><code>Mat&lt;f64&gt;</code></td>
+          <td>n_dim &times; n_points: the crossing states, or the initial conditions.</td>
+        </tr>
+        <tr>
+          <td><code>times</code></td>
+          <td><code>Option&lt;Vec&lt;f64&gt;&gt;</code></td>
+          <td>Time of each crossing; <code>None</code> from <code>iconfa_map</code>.</td>
+        </tr>
+        <tr>
+          <td><code>means</code></td>
+          <td><code>Vec&lt;f64&gt;</code></td>
+          <td>Mean removed from the observable: one value from <code>iconfa_section</code>, one per initial condition from <code>iconfa_map</code>.</td>
+        </tr>
+        <tr>
+          <td><code>freqs, bandwidth, kernel, dt, half_window_samples, effective_width, n_points</code></td>
+          <td></td>
+          <td>The settings used and the number of states.</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h3>iconfa_map and iconfa_grid</h3>
+    <p>Wavelet coefficients at chosen initial conditions of a map, or of one frequency over a grid of them. The map is iterated one kernel half-window forward and backward from each initial condition, so it must implement <code>MapFn::step_back</code> and be stable when iterated backward: use these for conservative systems. <code>config.dt</code> is the time one step of the map advances.</p>
+
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn">iconfa_map</span>(
+    map: &amp;(<span class="kw">dyn</span> <span class="ty">MapFn</span> + <span class="ty">Sync</span>),
+    initial_conditions: &amp;<span class="ty">Mat</span>&lt;<span class="ty">f64</span>&gt;,   <span class="cm">// n_dim x n_points</span>
+    observable: &amp;<span class="ty">Observable</span>,
+    freqs: &amp;[<span class="ty">f64</span>],
+    config: &amp;<span class="ty">WaveletConfig</span>,
+) -&gt; <span class="ty">Result</span>&lt;<span class="ty">IconfaResult</span>, <span class="ty">DmdError</span>&gt;
+
+<span class="kw">pub</span> <span class="kw">fn</span> <span class="fn">iconfa_grid</span>(
+    map: &amp;(<span class="kw">dyn</span> <span class="ty">MapFn</span> + <span class="ty">Sync</span>),
+    x_range: (<span class="ty">f64</span>, <span class="ty">f64</span>),
+    y_range: (<span class="ty">f64</span>, <span class="ty">f64</span>),
+    resolution: <span class="ty">usize</span>,
+    observable: &amp;<span class="ty">Observable</span>,
+    freq: <span class="ty">f64</span>,
+    config: &amp;<span class="ty">WaveletConfig</span>,
+) -&gt; <span class="ty">Result</span>&lt;<span class="ty">IconfaGridResult</span>, <span class="ty">DmdError</span>&gt;</code></pre>
+
+    <p><code>IconfaGridResult</code> holds <code>magnitude</code> and <code>phase</code> (<code>Vec&lt;Vec&lt;f64&gt;&gt;</code>; entry <code>[i][j]</code> belongs to <code>(x_coords[i], y_coords[j])</code>), <code>x_coords</code>, <code>y_coords</code>, <code>freq</code>, <code>bandwidth</code>, <code>kernel</code>, <code>dt</code>, <code>half_window_samples</code>, <code>effective_width</code> and <code>observable</code>.</p>
+
+    <h3>Inverse maps and flows</h3>
+    <p>Added to the <a href="#maps">maps</a> module in 0.3.0.</p>
+
+<pre><code><span class="kw">pub</span> <span class="kw">trait</span> <span class="ty">MapFn</span>: <span class="ty">Send</span> + <span class="ty">Sync</span> {
+    <span class="cm">// ...</span>
+    <span class="cm">/// The state one iteration earlier, if the map has an inverse.</span>
+    <span class="kw">fn</span> <span class="fn">step_back</span>(&amp;<span class="kw">self</span>, state: &amp;[<span class="ty">f64</span>]) -&gt; <span class="ty">Option</span>&lt;<span class="ty">Vec</span>&lt;<span class="ty">f64</span>&gt;&gt; { <span class="ty">None</span> }
+}</code></pre>
+
+    <table class="param-table">
+      <thead>
+        <tr>
+          <th>Item</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>MapFn::step_back</code></td>
+          <td>Returns <code>None</code> by default. <code>StandardMap</code>, <code>FroeschleMap</code>, <code>ExtendedStandardMap</code> and <code>HenonMap</code> (for <code>b != 0</code>) implement it in closed form; <code>LogisticMap</code> has no inverse.</td>
+        </tr>
+        <tr>
+          <td><code>ClosureMap::with_inverse(closure)</code></td>
+          <td>Attach an inverse to a map defined by a closure.</td>
+        </tr>
+        <tr>
+          <td><code>Rk4Flow::new(field, dim, dt, substeps, name)</code></td>
+          <td>Turn a vector field <code>Fn(&amp;[f64], &amp;mut [f64])</code> into a map that advances the state by <code>dt</code> in <code>substeps</code> fourth-order Runge&ndash;Kutta steps. <code>step_back</code> integrates backward in time.</td>
+        </tr>
+        <tr>
+          <td><code>LorenzFlow { sigma, rho, beta, dt, substeps }</code></td>
+          <td>The Lorenz system as such a map. <code>LorenzFlow::default()</code> has the classic parameters (10, 28, 8/3), <code>dt = 0.01</code> and 10 substeps.</td>
+        </tr>
+      </tbody>
+    </table>
+
+<pre><code><span class="kw">use</span> koopman_dmd::{generate_trajectory, kwm, <span class="ty">KwmConfig</span>, <span class="ty">LorenzFlow</span>, <span class="ty">WaveletConfig</span>};
+
+<span class="cm">// 100,001 states of the Lorenz system, 0.02 time units apart</span>
+<span class="kw">let</span> dt = <span class="nu">0.02</span>;
+<span class="kw">let</span> flow = <span class="ty">LorenzFlow</span> { dt, ..<span class="ty">LorenzFlow</span>::<span class="fn">default</span>() };
+<span class="kw">let</span> states = <span class="fn">generate_trajectory</span>(&amp;[<span class="nu">1.0</span>, <span class="nu">1.0</span>, <span class="nu">1.0</span>], &amp;flow, <span class="nu">100_000</span>);
+
+<span class="cm">// Koopman Wavelet Modes of two bands</span>
+<span class="kw">let</span> wavelet = <span class="ty">WaveletConfig</span> { dt, ..<span class="ty">WaveletConfig</span>::<span class="fn">new</span>(<span class="nu">0.1</span>) };
+<span class="kw">let</span> result = <span class="fn">kwm</span>(&amp;states, &amp;[<span class="nu">0.65</span>, <span class="nu">1.3</span>], &amp;<span class="ty">KwmConfig</span>::<span class="fn">new</span>(wavelet))?;
+<span class="fn">println!</span>(<span class="st">"{:?}"</span>, result.band_energy);</code></pre>
+
 
   </main>
 </div>

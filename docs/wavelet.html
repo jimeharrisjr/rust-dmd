@@ -1,0 +1,890 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Wavelet Analysis - koopman-dmd</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+  <!-- Top navigation -->
+  <header class="topnav">
+    <a class="logo" href="index.html">koopman-<span>dmd</span></a>
+    <nav>
+      <a href="index.html">Home</a>
+      <a href="getting-started.html">Guide</a>
+      <a href="api-rust.html">API</a>
+    </nav>
+    <a class="gh-link" href="https://github.com/jimeharrisjr/rust-dmd">GitHub</a>
+  </header>
+
+  <div class="page-layout">
+
+    <!-- Sidebar -->
+    <aside class="sidebar">
+      <h3>Getting Started</h3>
+      <a href="getting-started.html">Installation</a>
+
+      <h3>Features</h3>
+      <a href="core-dmd.html">Core DMD</a>
+      <a href="dmdc.html">DMD with Control</a>
+      <a href="extended-dmd.html">Extended DMD</a>
+      <a href="hankel-dmd.html">Hankel-DMD</a>
+      <a href="gla.html">GLA</a>
+      <a href="harmonic.html">Harmonic Analysis</a>
+      <a href="wavelet.html" class="active">Wavelet Analysis</a>
+      <a href="maps.html">Dynamical Maps</a>
+      <a href="analysis.html">Analysis Tools</a>
+
+      <h3>Examples</h3>
+      <a href="examples-r.html">R Examples</a>
+      <a href="examples-python.html">Python Examples</a>
+
+      <h3>API Reference</h3>
+      <a href="api-rust.html">Rust API</a>
+      <a href="api-python.html">Python API</a>
+      <a href="api-r.html">R API</a>
+    </aside>
+
+    <!-- Main content -->
+    <main class="content">
+      <h1>Wavelet Analysis</h1>
+      <p class="subtitle">Frequency-localized Koopman pseudo-eigenfunctions, for chaotic and broadband signals.</p>
+
+      <div class="info-box">
+        <strong>New in 0.3.0.</strong> Available in the Rust crate, the Python
+        package and the R package. The method is from Mezi&#263;,
+        <a href="https://arxiv.org/abs/2612.16325"><em>Fleeting coherence in
+        chaotic dynamics</em></a> (2026).
+      </div>
+
+      <!-- ============================================================ -->
+      <h2 id="overview">Overview</h2>
+
+      <p>DMD, GLA and <a href="harmonic.html">harmonic time averages</a> all
+      look for pure oscillations: components that keep one frequency for the
+      whole record. A chaotic system has none. Its spectrum is continuous, so
+      no single frequency carries energy: a harmonic time average tends to
+      zero as the orbit gets longer, and DMD eigenvalues do not settle as more
+      data arrive.</p>
+
+      <p>What a chaotic system does have is <em>fleeting</em> coherence. An
+      oscillation appears, lasts a few cycles, and fades, typically while the
+      trajectory passes close to an unstable periodic orbit. Filtering a
+      signal onto a narrow <em>band</em> around a frequency, instead of onto
+      the frequency itself, captures this. The result is a Koopman
+      <strong>pseudo-eigenfunction</strong>: a complex signal that rotates at
+      the band frequency, with a magnitude that rises and falls as the
+      oscillation comes and goes.</p>
+
+      <p>Three tools are built on that one operation:</p>
+      <ul>
+        <li><a href="#filtering"><strong>Wavelet filtering</strong></a>: the
+        pseudo-eigenfunction of one signal at one frequency, or at many (a
+        scalogram).</li>
+        <li><a href="#kwm"><strong>Koopman Wavelet Modes</strong></a>: for
+        several observables at once, the spatial pattern that goes with each
+        band.</li>
+        <li><a href="#iconfa"><strong>Initial condition&ndash;frequency
+        analysis</strong></a>: the pseudo-eigenfunction as a function of
+        state, which shows where in state space each frequency is
+        expressed.</li>
+      </ul>
+
+      <!-- ============================================================ -->
+      <h2 id="filtering">Filtering onto a band</h2>
+
+      <p>Given samples <code>y[n]</code> taken <code>dt</code> apart, the
+      coefficient at sample <code>n</code> for centre frequency
+      <code>f</code> is</p>
+
+      <div class="math">&phi;[n] = dt &middot; &Sigma;<sub>&#8467; = &minus;M..M</sub> &psi;(&#8467; dt) &middot; y[n + &#8467;], &nbsp;&nbsp; &psi;(&tau;) = env(&tau;) &middot; e<sup>&minus;2&pi;i f &tau;</sup></div>
+
+      <p>where <code>env</code> is the envelope of the chosen kernel and
+      <code>M</code> its half-length in samples. Three conventions follow from
+      this and hold in every language:</p>
+      <ul>
+        <li>Frequencies and bandwidths are in <strong>cycles per time
+        unit</strong>: Hz if <code>dt</code> is in seconds, cycles per
+        iteration for a map with <code>dt = 1</code>.</li>
+        <li>A real tone <code>A cos(2&pi;ft + p)</code> at the centre of the
+        band gives <code>(A/2) e<sup>i(2&pi;ft + p)</sup></code>: half the
+        amplitude, because the other half is in the mirror-image band at
+        <code>&minus;f</code>.</li>
+        <li>By default a coefficient is returned only where the whole kernel
+        window lies inside the record, so the output is shorter than the input
+        by <code>2M</code> samples. Each result says which input sample every
+        output column belongs to.</li>
+      </ul>
+
+      <div class="lang-tabs">
+        <button class="lang-tab active" data-lang="rust">Rust</button>
+        <button class="lang-tab" data-lang="python">Python</button>
+        <button class="lang-tab" data-lang="r">R</button>
+      </div>
+
+      <div class="lang-panel active" data-lang="rust">
+<pre><code><span class="kw">use</span> koopman_dmd::{wavelet_filter, <span class="ty">WaveletConfig</span>};
+
+<span class="cm">// A 5 Hz tone that is present only between t = 20 and t = 40</span>
+<span class="kw">let</span> dt = <span class="nu">0.01</span>;
+<span class="kw">let</span> n = <span class="nu">6000</span>;
+<span class="kw">let</span> <span class="kw">mut</span> y = faer::<span class="ty">Mat</span>::&lt;<span class="ty">f64</span>&gt;::<span class="fn">zeros</span>(<span class="nu">1</span>, n);
+<span class="kw">for</span> k <span class="kw">in</span> <span class="nu">0</span>..n {
+    <span class="kw">let</span> t = k <span class="kw">as</span> <span class="ty">f64</span> * dt;
+    <span class="kw">if</span> t &gt; <span class="nu">20.0</span> &amp;&amp; t &lt; <span class="nu">40.0</span> {
+        y[(<span class="nu">0</span>, k)] = (<span class="nu">2.0</span> * std::<span class="ty">f64</span>::consts::<span class="ty">PI</span> * <span class="nu">5.0</span> * t).<span class="fn">cos</span>();
+    }
+}
+
+<span class="cm">// Gaussian (Gabor) filter centred at 5 Hz, 0.5 Hz wide</span>
+<span class="kw">let</span> config = <span class="ty">WaveletConfig</span> { dt, ..<span class="ty">WaveletConfig</span>::<span class="fn">new</span>(<span class="nu">0.5</span>) };
+<span class="kw">let</span> result = <span class="fn">wavelet_filter</span>(&amp;y, <span class="nu">5.0</span>, &amp;config).<span class="fn">unwrap</span>();
+
+<span class="cm">// One complex coefficient per output sample; column c belongs to time(c)</span>
+<span class="kw">let</span> phi = &amp;result.coefficients[<span class="nu">0</span>];
+<span class="kw">for</span> c <span class="kw">in</span> [<span class="nu">1000</span>, <span class="nu">2800</span>] {
+    <span class="fn">println!</span>(<span class="st">"t = {:.2}  |phi| = {:.3}"</span>, result.<span class="fn">time</span>(c), phi[c].<span class="fn">norm</span>());
+}
+<span class="cm">// t = 11.93  |phi| = 0.000     the tone is not there</span>
+<span class="cm">// t = 29.93  |phi| = 0.500     half the amplitude of a real tone</span></code></pre>
+      </div>
+
+      <div class="lang-panel" data-lang="python">
+<pre><code><span class="kw">import</span> numpy <span class="kw">as</span> np
+<span class="kw">import</span> koopman_dmd
+
+<span class="cm"># A 5 Hz tone that is present only between t = 20 and t = 40</span>
+dt = <span class="nu">0.01</span>
+t = np.<span class="fn">arange</span>(<span class="nu">6000</span>) * dt
+signal = np.<span class="fn">where</span>((t &gt; <span class="nu">20</span>) &amp; (t &lt; <span class="nu">40</span>), np.<span class="fn">cos</span>(<span class="nu">2</span> * np.pi * <span class="nu">5</span> * t), <span class="nu">0.0</span>)
+
+<span class="cm"># Gaussian (Gabor) filter centred at 5 Hz, 0.5 Hz wide</span>
+result = koopman_dmd.<span class="fn">wavelet_filter</span>(signal, <span class="nu">5.0</span>, <span class="nu">0.5</span>, dt=dt)
+
+<span class="cm"># One complex coefficient per output sample; column c belongs to times[c]</span>
+phi = result[<span class="st">"coefficients"</span>][<span class="nu">0</span>]
+times = result[<span class="st">"times"</span>]
+<span class="kw">for</span> c <span class="kw">in</span> (<span class="nu">1000</span>, <span class="nu">2800</span>):
+    <span class="fn">print</span>(<span class="st">f"t = {times[c]:.2f}  |phi| = {abs(phi[c]):.3f}"</span>)
+<span class="cm"># t = 11.93  |phi| = 0.000     the tone is not there</span>
+<span class="cm"># t = 29.93  |phi| = 0.500     half the amplitude of a real tone</span></code></pre>
+      </div>
+
+      <div class="lang-panel" data-lang="r">
+<pre><code><span class="fn">library</span>(koopman.dmd)
+
+<span class="cm"># A 5 Hz tone that is present only between t = 20 and t = 40</span>
+dt <span class="op">&lt;-</span> <span class="nu">0.01</span>
+t <span class="op">&lt;-</span> (<span class="nu">0</span>:<span class="nu">5999</span>) * dt
+signal <span class="op">&lt;-</span> <span class="fn">ifelse</span>(t &gt; <span class="nu">20</span> &amp; t &lt; <span class="nu">40</span>, <span class="fn">cos</span>(<span class="nu">2</span> * pi * <span class="nu">5</span> * t), <span class="nu">0</span>)
+
+<span class="cm"># Gaussian (Gabor) filter centred at 5 Hz, 0.5 Hz wide</span>
+result <span class="op">&lt;-</span> <span class="fn">wavelet_filter</span>(signal, freq = <span class="nu">5</span>, bandwidth = <span class="nu">0.5</span>, dt = dt)
+
+<span class="cm"># One complex coefficient per output sample; column c belongs to times[c]</span>
+phi <span class="op">&lt;-</span> result<span class="op">$</span>coefficients[<span class="nu">1</span>, ]
+<span class="kw">for</span> (c <span class="kw">in</span> <span class="fn">c</span>(<span class="nu">1001</span>, <span class="nu">2801</span>)) {
+  <span class="fn">cat</span>(<span class="fn">sprintf</span>(<span class="st">"t = %.2f  |phi| = %.3f\n"</span>, result<span class="op">$</span>times[c], <span class="fn">Mod</span>(phi[c])))
+}
+<span class="cm"># t = 11.93  |phi| = 0.000     the tone is not there</span>
+<span class="cm"># t = 29.93  |phi| = 0.500     half the amplitude of a real tone</span></code></pre>
+      </div>
+
+
+      <h3 id="kernels">Kernels</h3>
+
+      <p>The kernel sets the shape of the filter in frequency, and with it how
+      fast the window decays in time.</p>
+
+      <table>
+        <thead>
+          <tr>
+            <th>Kernel</th>
+            <th>Filter shape</th>
+            <th><code>bandwidth</code> is</th>
+            <th>Default half-window</th>
+            <th>Use it when</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>gabor</code></td>
+            <td>Gaussian</td>
+            <td>its standard deviation</td>
+            <td>0.97 / bandwidth</td>
+            <td>you have no reason to choose another. It is the best compromise between resolution in time and in frequency, and its window is the shortest.</td>
+          </tr>
+          <tr>
+            <td><code>laplace</code></td>
+            <td>Lorentzian</td>
+            <td>its half-width at half-maximum</td>
+            <td>2.93 / bandwidth</td>
+            <td>you want a two-sided exponential window, which weights the instants nearest the centre most. The filter has heavier tails than a Gaussian, so it lets in more from distant frequencies.</td>
+          </tr>
+          <tr>
+            <td><code>shannon</code></td>
+            <td>Ideal band-pass</td>
+            <td>its half-width</td>
+            <td>15 / bandwidth</td>
+            <td>you need a flat pass band with sharp edges. The kernel decays only as 1/&tau;, so the result depends on the window: set <code>half_window</code> yourself.</td>
+          </tr>
+          <tr>
+            <td><code>bspline</code></td>
+            <td>Triangle</td>
+            <td>its half-width at half-maximum; the support is twice that</td>
+            <td>15.9 / bandwidth</td>
+            <td>you want bands that add back up to the data. Triangles spaced 2&nbsp;&times;&nbsp;bandwidth apart sum to one.</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h3 id="choosing">Choosing the bandwidth</h3>
+
+      <p>The bandwidth is the one parameter that matters, and it is a
+      trade-off. A narrow band resolves frequency finely but needs a long
+      window, and smears events in time over that window. A wide band follows
+      events closely but cannot separate nearby frequencies. As a guide, the
+      envelope of a Gabor kernel of bandwidth <code>b</code> is about
+      <code>0.4/b</code> time units wide at half its height: events closer
+      together than that blur into one, and frequencies closer together than
+      about <code>2b</code> are not told apart.</p>
+
+      <p>The coefficients behave as an eigenfunction only for a limited time.
+      Each result reports a nominal <code>effective_width</code> &Delta;; over
+      a time <code>t</code> the coefficient departs from a pure rotation by a
+      relative error of about <code>2&pi;&Delta;t</code>. That figure assumes
+      a spectrum that is flat across the band;
+      <a href="#kwm-diagnostics">Koopman Wavelet Modes</a> also measure the
+      error from the data.</p>
+
+      <div class="info-box warn">
+        <strong>The filter must fit below the Nyquist frequency.</strong> The
+        centre frequency plus a margin of one to three bandwidths, depending
+        on the kernel, has to stay below <code>1 / (2 dt)</code>, and the
+        record has to be longer than the kernel. Both are checked, and the
+        error says what to change.
+      </div>
+
+      <p>The remaining options are for convenience and speed.
+      <code>half_window</code> sets the kernel length yourself.
+      <code>boundary = "zero_pad"</code> returns a coefficient for every
+      sample, treating the missing ones as zero, and reports which columns
+      have a complete window. <code>stride</code> keeps every <em>k</em>-th
+      output sample. Long kernels are evaluated with an FFT, so the cost does
+      not grow with the window; <code>method</code> forces one path or the
+      other, and both give the same values.</p>
+
+      <!-- ============================================================ -->
+      <h2 id="scalogram">Scalogram</h2>
+
+      <p>A scalogram is the same filter applied at many frequencies: a picture
+      of which frequencies are expressed, and when. The example is the
+      <code>x</code> coordinate of the Lorenz system.</p>
+
+      <div class="lang-tabs">
+        <button class="lang-tab active" data-lang="rust">Rust</button>
+        <button class="lang-tab" data-lang="python">Python</button>
+        <button class="lang-tab" data-lang="r">R</button>
+      </div>
+
+      <div class="lang-panel active" data-lang="rust">
+<pre><code><span class="kw">use</span> koopman_dmd::{generate_trajectory, wavelet_scalogram, <span class="ty">LorenzFlow</span>, <span class="ty">WaveletConfig</span>};
+
+<span class="cm">// The Lorenz system, sampled every 0.02 time units</span>
+<span class="kw">let</span> dt = <span class="nu">0.02</span>;
+<span class="kw">let</span> flow = <span class="ty">LorenzFlow</span> { dt, ..<span class="ty">LorenzFlow</span>::<span class="fn">default</span>() };
+<span class="kw">let</span> states = <span class="fn">generate_trajectory</span>(&amp;[<span class="nu">1.0</span>, <span class="nu">1.0</span>, <span class="nu">1.0</span>], &amp;flow, <span class="nu">7000</span>);
+<span class="cm">// x after the approach to the attractor</span>
+<span class="kw">let</span> x: <span class="ty">Vec</span>&lt;<span class="ty">f64</span>&gt; = (<span class="nu">1000</span>..<span class="nu">7000</span>).<span class="fn">map</span>(|k| states[(<span class="nu">0</span>, k)]).<span class="fn">collect</span>();
+
+<span class="cm">// 73 frequencies from 0.2 to 2, each band 0.1 wide; keep every 4th sample</span>
+<span class="kw">let</span> freqs: <span class="ty">Vec</span>&lt;<span class="ty">f64</span>&gt; = (<span class="nu">0</span>..<span class="nu">73</span>).<span class="fn">map</span>(|j| <span class="nu">0.2</span> + <span class="nu">0.025</span> * j <span class="kw">as</span> <span class="ty">f64</span>).<span class="fn">collect</span>();
+<span class="kw">let</span> config = <span class="ty">WaveletConfig</span> { dt, stride: <span class="nu">4</span>, ..<span class="ty">WaveletConfig</span>::<span class="fn">new</span>(<span class="nu">0.1</span>) };
+<span class="kw">let</span> scalogram = <span class="fn">wavelet_scalogram</span>(&amp;x, &amp;freqs, &amp;config).<span class="fn">unwrap</span>();
+
+<span class="cm">// coefficients[j][c] is frequency freqs[j] at time scalogram.time(c)</span>
+<span class="fn">println!</span>(<span class="st">"{} frequencies x {} times"</span>, scalogram.coefficients.<span class="fn">len</span>(), scalogram.n_out);</code></pre>
+      </div>
+
+      <div class="lang-panel" data-lang="python">
+<pre><code><span class="kw">import</span> numpy <span class="kw">as</span> np
+<span class="kw">import</span> koopman_dmd
+
+<span class="cm"># The Lorenz system, sampled every 0.02 time units</span>
+dt = <span class="nu">0.02</span>
+states = koopman_dmd.<span class="fn">generate_trajectory</span>(
+    <span class="st">"lorenz"</span>, np.<span class="fn">array</span>([<span class="nu">1.0</span>, <span class="nu">1.0</span>, <span class="nu">1.0</span>]), <span class="nu">7000</span>, {<span class="st">"dt"</span>: dt}
+)
+x = states[<span class="nu">0</span>, <span class="nu">1000</span>:<span class="nu">7000</span>]          <span class="cm"># x after the approach to the attractor</span>
+
+<span class="cm"># 73 frequencies from 0.2 to 2, each band 0.1 wide; keep every 4th sample</span>
+freqs = np.<span class="fn">linspace</span>(<span class="nu">0.2</span>, <span class="nu">2.0</span>, <span class="nu">73</span>)
+scalogram = koopman_dmd.<span class="fn">wavelet_scalogram</span>(x, freqs, <span class="nu">0.1</span>, dt=dt, stride=<span class="nu">4</span>)
+
+<span class="cm"># coefficients[j, c] is frequency freqs[j] at time scalogram["times"][c]</span>
+magnitude = np.<span class="fn">abs</span>(scalogram[<span class="st">"coefficients"</span>])
+<span class="fn">print</span>(magnitude.shape)
+
+<span class="cm"># import matplotlib.pyplot as plt</span>
+<span class="cm"># plt.pcolormesh(scalogram["times"], freqs, magnitude, cmap="Blues")</span></code></pre>
+      </div>
+
+      <div class="lang-panel" data-lang="r">
+<pre><code><span class="fn">library</span>(koopman.dmd)
+
+<span class="cm"># The Lorenz system, sampled every 0.02 time units</span>
+dt <span class="op">&lt;-</span> <span class="nu">0.02</span>
+states <span class="op">&lt;-</span> <span class="fn">generate_trajectory</span>(<span class="st">"lorenz"</span>, <span class="fn">c</span>(<span class="nu">1</span>, <span class="nu">1</span>, <span class="nu">1</span>), <span class="nu">7000</span>, dt = dt)
+x <span class="op">&lt;-</span> states[<span class="nu">1</span>, <span class="nu">1001</span>:<span class="nu">7000</span>]         <span class="cm"># x after the approach to the attractor</span>
+
+<span class="cm"># 73 frequencies from 0.2 to 2, each band 0.1 wide; keep every 4th sample</span>
+freqs <span class="op">&lt;-</span> <span class="fn">seq</span>(<span class="nu">0.2</span>, <span class="nu">2</span>, by = <span class="nu">0.025</span>)
+scalogram <span class="op">&lt;-</span> <span class="fn">wavelet_scalogram</span>(x, freqs, bandwidth = <span class="nu">0.1</span>, dt = dt, stride = <span class="nu">4</span>)
+
+<span class="cm"># coefficients[j, c] is frequency freqs[j] at time scalogram$times[c]</span>
+magnitude <span class="op">&lt;-</span> <span class="fn">Mod</span>(scalogram<span class="op">$</span>coefficients)
+<span class="fn">dim</span>(magnitude)
+
+<span class="fn">image</span>(scalogram<span class="op">$</span>times, freqs, <span class="fn">t</span>(magnitude), xlab = <span class="st">"Time"</span>, ylab = <span class="st">"Frequency"</span>)</code></pre>
+      </div>
+
+
+      <img src="img/wavelet_scalogram.png" alt="The x coordinate of a Lorenz trajectory over 120 time units, and below it the magnitude of its wavelet coefficients for frequencies from 0.2 to 2. The magnitude is patchy in time at every frequency." style="width:100%;max-width:900px;border-radius:8px;border:1px solid #30363d;margin:16px 0;">
+
+      <p>A periodic signal would give horizontal lines. Here every frequency
+      comes in bursts. The shaded part of the upper panel is where
+      coefficients exist: the scalogram starts and ends one kernel half-window
+      inside the record.</p>
+
+      <!-- ============================================================ -->
+      <h2 id="kwm">Koopman Wavelet Modes</h2>
+
+      <p>With several observables measured together (sensors, grid points of a
+      field, coordinates of a state), each band has a <strong>mode</strong>:
+      one complex coefficient per observable, giving its amplitude and phase
+      relative to the others. The mode multiplies a single scalar
+      pseudo-eigenfunction that carries the band's amplitude and phase in
+      time. It is the counterpart, for chaotic and broadband data, of a
+      Koopman mode.</p>
+
+      <p>The pseudo-eigenfunction <code>&phi;&#770;</code> of a band is a
+      reference observable filtered onto the band and scaled to unit mean
+      square. The mode coefficient of observable <code>a</code> is the time
+      average of <code>y<sub>a</sub></code> times the conjugate of
+      <code>&phi;&#770;</code>, and the band's part of the data is
+      <code>2 Re(mode &middot; &phi;&#770;)</code>.</p>
+
+      <div class="lang-tabs">
+        <button class="lang-tab active" data-lang="rust">Rust</button>
+        <button class="lang-tab" data-lang="python">Python</button>
+        <button class="lang-tab" data-lang="r">R</button>
+      </div>
+
+      <div class="lang-panel active" data-lang="rust">
+<pre><code><span class="kw">use</span> koopman_dmd::{generate_trajectory, kwm, kwm_reconstruct, <span class="ty">KwmConfig</span>, <span class="ty">LorenzFlow</span>, <span class="ty">WaveletConfig</span>};
+
+<span class="kw">let</span> dt = <span class="nu">0.02</span>;
+<span class="kw">let</span> flow = <span class="ty">LorenzFlow</span> { dt, ..<span class="ty">LorenzFlow</span>::<span class="fn">default</span>() };
+<span class="kw">let</span> states = <span class="fn">generate_trajectory</span>(&amp;[<span class="nu">1.0</span>, <span class="nu">1.0</span>, <span class="nu">1.0</span>], &amp;flow, <span class="nu">100_000</span>);
+
+<span class="cm">// Two bands, each 0.1 wide, at 0.65 and 1.3 cycles per time unit</span>
+<span class="kw">let</span> wavelet = <span class="ty">WaveletConfig</span> { dt, ..<span class="ty">WaveletConfig</span>::<span class="fn">new</span>(<span class="nu">0.1</span>) };
+<span class="kw">let</span> result = <span class="fn">kwm</span>(&amp;states, &amp;[<span class="nu">0.65</span>, <span class="nu">1.3</span>], &amp;<span class="ty">KwmConfig</span>::<span class="fn">new</span>(wavelet)).<span class="fn">unwrap</span>();
+
+<span class="kw">for</span> band <span class="kw">in</span> <span class="nu">0</span>..result.<span class="fn">n_bands</span>() {
+    <span class="cm">// One coefficient per observable: x, y, z</span>
+    <span class="kw">let</span> size: <span class="ty">Vec</span>&lt;<span class="ty">f64</span>&gt; = result.<span class="fn">mode</span>(band).<span class="fn">iter</span>().<span class="fn">map</span>(|c| c.<span class="fn">norm</span>()).<span class="fn">collect</span>();
+    <span class="fn">println!</span>(
+        <span class="st">"band at {:.2}: energy {:.3}, one pattern holds {:.2} of it, |mode| = {:.2?}"</span>,
+        result.freqs[band], result.band_energy[band], result.rank_one_fraction[band], size
+    );
+}
+
+<span class="cm">// The part of the (centred) data that lies in the first band</span>
+<span class="kw">let</span> slow = <span class="fn">kwm_reconstruct</span>(&amp;result, <span class="ty">Some</span>(&amp;[<span class="nu">0</span>])).<span class="fn">unwrap</span>();
+<span class="fn">assert_eq!</span>((slow.<span class="fn">nrows</span>(), slow.<span class="fn">ncols</span>()), (<span class="nu">3</span>, result.n_out));</code></pre>
+      </div>
+
+      <div class="lang-panel" data-lang="python">
+<pre><code><span class="kw">import</span> numpy <span class="kw">as</span> np
+<span class="kw">import</span> koopman_dmd
+
+dt = <span class="nu">0.02</span>
+states = koopman_dmd.<span class="fn">generate_trajectory</span>(
+    <span class="st">"lorenz"</span>, np.<span class="fn">array</span>([<span class="nu">1.0</span>, <span class="nu">1.0</span>, <span class="nu">1.0</span>]), <span class="nu">100_000</span>, {<span class="st">"dt"</span>: dt}
+)
+
+<span class="cm"># Two bands, each 0.1 wide, at 0.65 and 1.3 cycles per time unit</span>
+kwm = koopman_dmd.<span class="fn">KWM</span>(states, [<span class="nu">0.65</span>, <span class="nu">1.3</span>], <span class="nu">0.1</span>, dt=dt)
+
+<span class="fn">print</span>(kwm.band_energy)            <span class="cm"># share of the variance in each band</span>
+<span class="fn">print</span>(kwm.rank_one_fraction)      <span class="cm"># how much of a band one pattern holds</span>
+<span class="fn">print</span>(np.<span class="fn">abs</span>(kwm.modes).<span class="fn">round</span>(<span class="nu">2</span>)) <span class="cm"># rows x, y, z; one column per band</span>
+
+<span class="cm"># The part of the (centred) data that lies in the first band</span>
+slow = kwm.<span class="fn">reconstruct</span>(bands=[<span class="nu">0</span>])
+<span class="kw">assert</span> slow.shape == (<span class="nu">3</span>, kwm.n_out)</code></pre>
+      </div>
+
+      <div class="lang-panel" data-lang="r">
+<pre><code><span class="fn">library</span>(koopman.dmd)
+
+dt <span class="op">&lt;-</span> <span class="nu">0.02</span>
+states <span class="op">&lt;-</span> <span class="fn">generate_trajectory</span>(<span class="st">"lorenz"</span>, <span class="fn">c</span>(<span class="nu">1</span>, <span class="nu">1</span>, <span class="nu">1</span>), <span class="nu">100000</span>, dt = dt)
+
+<span class="cm"># Two bands, each 0.1 wide, at 0.65 and 1.3 cycles per time unit</span>
+k <span class="op">&lt;-</span> <span class="fn">kwm</span>(states, freqs = <span class="fn">c</span>(<span class="nu">0.65</span>, <span class="nu">1.3</span>), bandwidth = <span class="nu">0.1</span>, dt = dt)
+
+k                                 <span class="cm"># band energies and diagnostics</span>
+<span class="fn">round</span>(<span class="fn">Mod</span>(k<span class="op">$</span>modes), <span class="nu">2</span>)            <span class="cm"># rows x, y, z; one column per band</span>
+
+<span class="cm"># The part of the (centred) data that lies in the first band</span>
+slow <span class="op">&lt;-</span> <span class="fn">kwm_reconstruct</span>(k, bands = <span class="nu">1</span>)
+<span class="fn">dim</span>(slow)</code></pre>
+      </div>
+
+
+      <img src="img/kwm_lorenz.png" alt="Left: size of the mode coefficients of x, y and z for two bands. The band at 0.65 is in x and y, the band at 1.3 in z. Right: magnitude of the two pseudo-eigenfunctions over 60 time units, each rising and falling." style="width:100%;max-width:900px;border-radius:8px;border:1px solid #30363d;margin:16px 0;">
+
+      <p>On the Lorenz attractor the band at 0.65 lives in <code>x</code> and
+      <code>y</code> and the band at 1.3 in <code>z</code>: <code>z</code>
+      goes round once for each loop about either lobe, <code>x</code> and
+      <code>y</code> once for a loop about each in turn. The right-hand panel
+      is the fleeting part. Neither band is active all the time.</p>
+
+      <h3 id="kwm-diagnostics">Which modes to trust</h3>
+
+      <p>A mode means something only if its band holds something. Three
+      numbers say whether it does:</p>
+
+      <table>
+        <thead>
+          <tr>
+            <th>Quantity</th>
+            <th>What it is</th>
+            <th>How to read it</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>band_energy</code></td>
+            <td>Share of the data's variance that passes the band's filter.</td>
+            <td>Near zero: the band is empty and its mode is leakage from elsewhere.</td>
+          </tr>
+          <tr>
+            <td><code>rank_one_fraction</code></td>
+            <td>Share of the band's filtered energy that one spatial pattern holds.</td>
+            <td>Near one: the band is one pattern. Well below one: it holds several, and the mode is the largest of them.</td>
+          </tr>
+          <tr>
+            <td><code>evolution_error</code></td>
+            <td>Relative error of <code>&phi;(t + &tau;) = e<sup>2&pi;if&tau;</sup>&phi;(t)</code> over a short step.</td>
+            <td>Small: the pseudo-eigenfunction rotates at the band frequency. Of order one: it does not.</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h3 id="kwm-options">Reference and dual coefficients</h3>
+
+      <p>By default each band's pseudo-eigenfunction is the combination of
+      observables that carries most of the band's energy. You can instead
+      filter one chosen observable, or a weighted sum of them
+      (<code>reference</code>). When a band holds one pattern the choice
+      changes only the overall phase of its mode.</p>
+
+      <p>Bands that overlap share content, and time averages over a finite
+      record are never exactly orthogonal between bands, so mode coefficients
+      carry cross-talk of order one over the record length times the
+      separation in frequency. <strong>Dual</strong> coefficients allow for
+      both: they are the coefficients whose sum over all bands is the
+      least-squares fit of the data.</p>
+
+      <!-- ============================================================ -->
+      <h2 id="filter-bank">Filter banks and reconstruction</h2>
+
+      <p>A filter bank is a set of bands that tile the frequency axis. With
+      B-spline or Shannon filters whose centres are evenly spaced from zero to
+      the Nyquist frequency, the bands sum to one, so the filtered pieces add
+      back up to the data exactly, at any kernel length. A subset of bands is
+      a band-limited copy of the data. The first band is centred at zero and
+      carries the mean.</p>
+
+      <div class="lang-tabs">
+        <button class="lang-tab active" data-lang="rust">Rust</button>
+        <button class="lang-tab" data-lang="python">Python</button>
+        <button class="lang-tab" data-lang="r">R</button>
+      </div>
+
+      <div class="lang-panel active" data-lang="rust">
+<pre><code><span class="kw">use</span> koopman_dmd::{wavelet_filter_bank, wavelet_reconstruct, <span class="ty">WaveletKernel</span>};
+
+<span class="cm">// A slow and a fast oscillation on an offset</span>
+<span class="kw">let</span> n = <span class="nu">1500</span>;
+<span class="kw">let</span> <span class="kw">mut</span> y = faer::<span class="ty">Mat</span>::&lt;<span class="ty">f64</span>&gt;::<span class="fn">zeros</span>(<span class="nu">1</span>, n);
+<span class="kw">for</span> k <span class="kw">in</span> <span class="nu">0</span>..n {
+    <span class="kw">let</span> t = k <span class="kw">as</span> <span class="ty">f64</span>;
+    y[(<span class="nu">0</span>, k)] = <span class="nu">0.3</span> + (<span class="nu">0.126</span> * t).<span class="fn">sin</span>() + <span class="nu">0.5</span> * (<span class="nu">1.95</span> * t).<span class="fn">sin</span>();
+}
+
+<span class="cm">// Nine bands with centres evenly spaced from zero to the Nyquist frequency</span>
+<span class="kw">let</span> bank = <span class="fn">wavelet_filter_bank</span>(<span class="nu">9</span>, <span class="ty">WaveletKernel</span>::<span class="ty">BSpline</span>, <span class="nu">1.0</span>).<span class="fn">unwrap</span>();
+
+<span class="cm">// All of them together give the data back ...</span>
+<span class="kw">let</span> all = <span class="fn">wavelet_reconstruct</span>(&amp;y, &amp;bank, <span class="ty">None</span>).<span class="fn">unwrap</span>();
+<span class="kw">for</span> c <span class="kw">in</span> <span class="nu">0</span>..all.data.<span class="fn">ncols</span>() {
+    <span class="fn">assert!</span>((all.data[(<span class="nu">0</span>, c)] - y[(<span class="nu">0</span>, all.<span class="fn">sample_index</span>(c))]).<span class="fn">abs</span>() &lt; <span class="nu">1e-10</span>);
+}
+<span class="cm">// ... and the first two hold the offset and the slow oscillation</span>
+<span class="kw">let</span> slow = <span class="fn">wavelet_reconstruct</span>(&amp;y, &amp;bank, <span class="ty">Some</span>(&amp;[<span class="nu">0</span>, <span class="nu">1</span>])).<span class="fn">unwrap</span>();
+<span class="fn">assert_eq!</span>(slow.data.<span class="fn">ncols</span>(), all.data.<span class="fn">ncols</span>());</code></pre>
+      </div>
+
+      <div class="lang-panel" data-lang="python">
+<pre><code><span class="kw">import</span> numpy <span class="kw">as</span> np
+<span class="kw">import</span> koopman_dmd
+
+<span class="cm"># A slow and a fast oscillation on an offset</span>
+t = np.<span class="fn">arange</span>(<span class="nu">1500</span>)
+y = <span class="nu">0.3</span> + np.<span class="fn">sin</span>(<span class="nu">0.126</span> * t) + <span class="nu">0.5</span> * np.<span class="fn">sin</span>(<span class="nu">1.95</span> * t)
+
+<span class="cm"># Nine bands with centres evenly spaced from zero to the Nyquist frequency.</span>
+<span class="cm"># All of them together give the data back ...</span>
+everything = koopman_dmd.<span class="fn">wavelet_reconstruct</span>(y, <span class="nu">9</span>)
+columns = everything[<span class="st">"sample_index"</span>]
+<span class="kw">assert</span> np.<span class="fn">abs</span>(everything[<span class="st">"data"</span>][<span class="nu">0</span>] - y[columns]).<span class="fn">max</span>() &lt; <span class="nu">1e-10</span>
+
+<span class="cm"># ... and the first two hold the offset and the slow oscillation</span>
+slow = koopman_dmd.<span class="fn">wavelet_reconstruct</span>(y, <span class="nu">9</span>, bands=[<span class="nu">0</span>, <span class="nu">1</span>])
+<span class="kw">assert</span> slow[<span class="st">"data"</span>].shape == everything[<span class="st">"data"</span>].shape</code></pre>
+      </div>
+
+      <div class="lang-panel" data-lang="r">
+<pre><code><span class="fn">library</span>(koopman.dmd)
+
+<span class="cm"># A slow and a fast oscillation on an offset</span>
+t <span class="op">&lt;-</span> <span class="nu">0</span>:<span class="nu">1499</span>
+y <span class="op">&lt;-</span> <span class="nu">0.3</span> + <span class="fn">sin</span>(<span class="nu">0.126</span> * t) + <span class="nu">0.5</span> * <span class="fn">sin</span>(<span class="nu">1.95</span> * t)
+
+<span class="cm"># Nine bands with centres evenly spaced from zero to the Nyquist frequency.</span>
+<span class="cm"># All of them together give the data back ...</span>
+everything <span class="op">&lt;-</span> <span class="fn">wavelet_reconstruct</span>(y, n_bands = <span class="nu">9</span>)
+<span class="fn">max</span>(<span class="fn">abs</span>(everything<span class="op">$</span>data[<span class="nu">1</span>, ] - y[everything<span class="op">$</span>sample_index]))   <span class="cm"># ~1e-15</span>
+
+<span class="cm"># ... and the first two hold the offset and the slow oscillation</span>
+slow <span class="op">&lt;-</span> <span class="fn">wavelet_reconstruct</span>(y, n_bands = <span class="nu">9</span>, bands = <span class="nu">1</span>:<span class="nu">2</span>)
+<span class="fn">dim</span>(slow<span class="op">$</span>data)</code></pre>
+      </div>
+
+
+      <!-- ============================================================ -->
+      <h2 id="iconfa">Initial condition&ndash;frequency analysis</h2>
+
+      <p>A filtered observable is also a function on state space: its value at
+      a state says how strongly the chosen frequency is expressed on the
+      trajectory through that state. Mapping it over states and frequencies
+      (ICON-FA) shows which initial conditions resonate with which
+      frequencies. On a chaotic attractor the strong responses mark the
+      neighbourhoods of unstable periodic orbits.</p>
+
+      <p>There are three ways to choose the states:</p>
+      <ul>
+        <li><strong>Every state of a trajectory.</strong> A scalogram already
+        is this: column <code>c</code> belongs to the state at
+        <code>sample_index</code> <code>c</code>.</li>
+        <li><strong>A section.</strong> <code>iconfa_section</code> gives the
+        coefficients at the instants where a trajectory crosses a plane,
+        interpolated between samples.</li>
+        <li><strong>Chosen initial conditions of a map.</strong>
+        <code>iconfa_map</code> and <code>iconfa_grid</code> iterate the map
+        forward and backward from each one.</li>
+      </ul>
+
+      <h3 id="iconfa-section">On a section</h3>
+
+      <p>The example takes the plane <code>z = 27</code> of the Lorenz system,
+      crossed downward, and 61 frequencies. Crossing times, states and
+      coefficients are found by cubic interpolation, so the sampling has to
+      resolve the motion: a few tens of samples per oscillation.</p>
+
+      <div class="lang-tabs">
+        <button class="lang-tab active" data-lang="rust">Rust</button>
+        <button class="lang-tab" data-lang="python">Python</button>
+        <button class="lang-tab" data-lang="r">R</button>
+      </div>
+
+      <div class="lang-panel active" data-lang="rust">
+<pre><code><span class="kw">use</span> koopman_dmd::{
+    generate_trajectory, iconfa_section, <span class="ty">CrossingDirection</span>, <span class="ty">LorenzFlow</span>, <span class="ty">Section</span>, <span class="ty">WaveletConfig</span>,
+};
+
+<span class="cm">// A long Lorenz trajectory, and the observable x along it</span>
+<span class="kw">let</span> dt = <span class="nu">0.02</span>;
+<span class="kw">let</span> flow = <span class="ty">LorenzFlow</span> { dt, ..<span class="ty">LorenzFlow</span>::<span class="fn">default</span>() };
+<span class="kw">let</span> states = <span class="fn">generate_trajectory</span>(&amp;[<span class="nu">1.0</span>, <span class="nu">1.0</span>, <span class="nu">1.0</span>], &amp;flow, <span class="nu">300_000</span>);
+<span class="kw">let</span> x: <span class="ty">Vec</span>&lt;<span class="ty">f64</span>&gt; = (<span class="nu">0</span>..states.<span class="fn">ncols</span>()).<span class="fn">map</span>(|k| states[(<span class="nu">0</span>, k)]).<span class="fn">collect</span>();
+
+<span class="cm">// The states at which it passes down through the plane z = 27</span>
+<span class="kw">let</span> section = <span class="ty">Section</span> {
+    coordinate: <span class="nu">2</span>,
+    level: <span class="nu">27.0</span>,
+    direction: <span class="ty">CrossingDirection</span>::<span class="ty">Decreasing</span>,
+};
+<span class="kw">let</span> freqs: <span class="ty">Vec</span>&lt;<span class="ty">f64</span>&gt; = (<span class="nu">0</span>..<span class="nu">61</span>).<span class="fn">map</span>(|j| <span class="nu">0.25</span> + <span class="nu">0.01</span> * j <span class="kw">as</span> <span class="ty">f64</span>).<span class="fn">collect</span>();
+<span class="kw">let</span> config = <span class="ty">WaveletConfig</span> { dt, ..<span class="ty">WaveletConfig</span>::<span class="fn">new</span>(<span class="nu">0.0564</span>) };
+<span class="kw">let</span> result = <span class="fn">iconfa_section</span>(&amp;states, &amp;x, &amp;section, &amp;freqs, &amp;config).<span class="fn">unwrap</span>();
+
+<span class="cm">// One row per frequency, one column per crossing. Find the strongest</span>
+<span class="cm">// response among the crossings on the right-hand lobe (x &gt; 0).</span>
+<span class="kw">let</span> <span class="kw">mut</span> best = (<span class="nu">0.0</span>, <span class="nu">0</span>, <span class="nu">0</span>);
+<span class="kw">for</span> (j, row) <span class="kw">in</span> result.coefficients.<span class="fn">iter</span>().<span class="fn">enumerate</span>() {
+    <span class="kw">for</span> (i, c) <span class="kw">in</span> row.<span class="fn">iter</span>().<span class="fn">enumerate</span>() {
+        <span class="kw">if</span> result.states[(<span class="nu">0</span>, i)] &gt; <span class="nu">0.0</span> &amp;&amp; c.<span class="fn">norm</span>() &gt; best.<span class="nu">0</span> {
+            best = (c.<span class="fn">norm</span>(), j, i);
+        }
+    }
+}
+<span class="fn">println!</span>(
+    <span class="st">"strongest response {:.2} at frequency {:.2}, x = {:.2}"</span>,
+    best.<span class="nu">0</span>, freqs[best.<span class="nu">1</span>], result.states[(<span class="nu">0</span>, best.<span class="nu">2</span>)]
+);
+<span class="cm">// strongest response 4.48 at frequency 0.64, x = 2.17</span></code></pre>
+      </div>
+
+      <div class="lang-panel" data-lang="python">
+<pre><code><span class="kw">import</span> numpy <span class="kw">as</span> np
+<span class="kw">import</span> koopman_dmd
+
+<span class="cm"># A long Lorenz trajectory, and the observable x along it</span>
+dt = <span class="nu">0.02</span>
+states = koopman_dmd.<span class="fn">generate_trajectory</span>(
+    <span class="st">"lorenz"</span>, np.<span class="fn">array</span>([<span class="nu">1.0</span>, <span class="nu">1.0</span>, <span class="nu">1.0</span>]), <span class="nu">300_000</span>, {<span class="st">"dt"</span>: dt}
+)
+x = states[<span class="nu">0</span>]
+
+<span class="cm"># The states at which it passes down through the plane z = 27</span>
+freqs = np.<span class="fn">linspace</span>(<span class="nu">0.25</span>, <span class="nu">0.85</span>, <span class="nu">61</span>)
+result = koopman_dmd.<span class="fn">iconfa_section</span>(
+    states, x, <span class="nu">2</span>, <span class="nu">27.0</span>, freqs, <span class="nu">0.0564</span>, direction=<span class="st">"decreasing"</span>, dt=dt
+)
+
+<span class="cm"># One row per frequency, one column per crossing. Find the strongest</span>
+<span class="cm"># response among the crossings on the right-hand lobe (x &gt; 0).</span>
+right = result[<span class="st">"states"</span>][<span class="nu">0</span>] &gt; <span class="nu">0</span>
+response = np.<span class="fn">abs</span>(result[<span class="st">"coefficients"</span>][:, right])
+j, i = np.<span class="fn">unravel_index</span>(response.<span class="fn">argmax</span>(), response.shape)
+<span class="fn">print</span>(<span class="st">f"strongest response {response[j, i]:.2f} at frequency {freqs[j]:.2f}, "</span>
+      <span class="st">f"x = {result['states'][0, right][i]:.2f}"</span>)
+<span class="cm"># strongest response 4.48 at frequency 0.64, x = 2.17</span></code></pre>
+      </div>
+
+      <div class="lang-panel" data-lang="r">
+<pre><code><span class="fn">library</span>(koopman.dmd)
+
+<span class="cm"># A long Lorenz trajectory, and the observable x along it</span>
+dt <span class="op">&lt;-</span> <span class="nu">0.02</span>
+states <span class="op">&lt;-</span> <span class="fn">generate_trajectory</span>(<span class="st">"lorenz"</span>, <span class="fn">c</span>(<span class="nu">1</span>, <span class="nu">1</span>, <span class="nu">1</span>), <span class="nu">300000</span>, dt = dt)
+x <span class="op">&lt;-</span> states[<span class="nu">1</span>, ]
+
+<span class="cm"># The states at which it passes down through the plane z = 27</span>
+freqs <span class="op">&lt;-</span> <span class="fn">seq</span>(<span class="nu">0.25</span>, <span class="nu">0.85</span>, by = <span class="nu">0.01</span>)
+result <span class="op">&lt;-</span> <span class="fn">iconfa_section</span>(states, x, coordinate = <span class="nu">3</span>, level = <span class="nu">27</span>, freqs = freqs,
+                         bandwidth = <span class="nu">0.0564</span>, direction = <span class="st">"decreasing"</span>, dt = dt)
+
+<span class="cm"># One row per frequency, one column per crossing. Find the strongest</span>
+<span class="cm"># response among the crossings on the right-hand lobe (x &gt; 0).</span>
+right <span class="op">&lt;-</span> result<span class="op">$</span>states[<span class="nu">1</span>, ] &gt; <span class="nu">0</span>
+response <span class="op">&lt;-</span> <span class="fn">Mod</span>(result<span class="op">$</span>coefficients[, right])
+best <span class="op">&lt;-</span> <span class="fn">which</span>(response == <span class="fn">max</span>(response), arr.ind = <span class="kw">TRUE</span>)
+<span class="fn">cat</span>(<span class="fn">sprintf</span>(<span class="st">"strongest response %.2f at frequency %.2f, x = %.2f\n"</span>,
+            <span class="fn">max</span>(response), freqs[best[<span class="nu">1</span>]], result<span class="op">$</span>states[<span class="nu">1</span>, right][best[<span class="nu">2</span>]]))
+<span class="cm"># strongest response 4.48 at frequency 0.64, x = 2.17</span></code></pre>
+      </div>
+
+
+      <img src="img/iconfa_lorenz_section.png" alt="Left: mean coefficient magnitude over position on the section and frequency, with a ring at the shortest periodic orbit. The response is strongest in a vertical band at that position. Right: coefficient magnitude at frequency 0.64 against position for about four thousand crossings, with the largest values at the orbit&#x27;s position." style="width:100%;max-width:900px;border-radius:8px;border:1px solid #30363d;margin:16px 0;">
+
+      <p>Among about four thousand crossings on the right-hand lobe and 61
+      frequencies, the strongest response is at frequency 0.64 and
+      <code>x</code> = 2.17. The shortest
+      unstable periodic orbit of the Lorenz system, a loop about each lobe in
+      turn, has frequency 0.642 and crosses this section at <code>x</code> =
+      2.15 (the ring, and the dashed line). The orbit is not an input to the
+      calculation: a trajectory that passes close to it shadows it for a few
+      cycles, and the filter registers those cycles.</p>
+
+      <h3 id="iconfa-grid">On a grid of initial conditions</h3>
+
+      <p>For a map that can be iterated backward as well as forward, the
+      coefficient can be computed at any initial condition by following its
+      orbit one kernel half-window each way.</p>
+
+      <div class="lang-tabs">
+        <button class="lang-tab active" data-lang="rust">Rust</button>
+        <button class="lang-tab" data-lang="python">Python</button>
+        <button class="lang-tab" data-lang="r">R</button>
+      </div>
+
+      <div class="lang-panel active" data-lang="rust">
+<pre><code><span class="kw">use</span> koopman_dmd::{iconfa_grid, iconfa_map, <span class="ty">Observable</span>, <span class="ty">StandardMap</span>, <span class="ty">WaveletConfig</span>};
+
+<span class="cm">// For a map, frequencies are in cycles per iteration (dt = 1)</span>
+<span class="kw">let</span> map = <span class="ty">StandardMap</span> { epsilon: <span class="nu">0.12</span> };
+<span class="kw">let</span> config = <span class="ty">WaveletConfig</span>::<span class="fn">new</span>(<span class="nu">0.01</span>);
+
+<span class="cm">// Where in phase space is there motion near one turn every three steps?</span>
+<span class="kw">let</span> grid = <span class="fn">iconfa_grid</span>(
+    &amp;map,
+    (<span class="nu">0.0</span>, <span class="nu">1.0</span>),          <span class="cm">// x range</span>
+    (<span class="nu">0.0</span>, <span class="nu">0.5</span>),          <span class="cm">// p range</span>
+    <span class="nu">160</span>,                 <span class="cm">// grid points per side</span>
+    &amp;<span class="ty">Observable</span>::<span class="ty">Sin2Pi</span>,
+    <span class="nu">1.0</span> / <span class="nu">3.0</span>,           <span class="cm">// frequency</span>
+    &amp;config,
+).<span class="fn">unwrap</span>();
+<span class="cm">// grid.magnitude[i][j] belongs to (grid.x_coords[i], grid.y_coords[j])</span>
+<span class="fn">assert_eq!</span>(grid.magnitude.<span class="fn">len</span>(), <span class="nu">160</span>);
+
+<span class="cm">// The same quantity at chosen initial conditions: one inside the chain of</span>
+<span class="cm">// three islands, one outside it</span>
+<span class="kw">let</span> <span class="kw">mut</span> initial = faer::<span class="ty">Mat</span>::&lt;<span class="ty">f64</span>&gt;::<span class="fn">zeros</span>(<span class="nu">2</span>, <span class="nu">2</span>);
+(initial[(<span class="nu">0</span>, <span class="nu">0</span>)], initial[(<span class="nu">1</span>, <span class="nu">0</span>)]) = (<span class="nu">0.5</span>, <span class="nu">0.36</span>);
+(initial[(<span class="nu">0</span>, <span class="nu">1</span>)], initial[(<span class="nu">1</span>, <span class="nu">1</span>)]) = (<span class="nu">0.5</span>, <span class="nu">0.15</span>);
+<span class="kw">let</span> at = <span class="fn">iconfa_map</span>(&amp;map, &amp;initial, &amp;<span class="ty">Observable</span>::<span class="ty">Sin2Pi</span>, &amp;[<span class="nu">1.0</span> / <span class="nu">3.0</span>], &amp;config).<span class="fn">unwrap</span>();
+<span class="kw">let</span> size = at.<span class="fn">magnitudes</span>();
+<span class="fn">println!</span>(<span class="st">"inside {:.3}, outside {:.3}"</span>, size[<span class="nu">0</span>][<span class="nu">0</span>], size[<span class="nu">0</span>][<span class="nu">1</span>]);
+<span class="cm">// inside 0.435, outside 0.000</span></code></pre>
+      </div>
+
+      <div class="lang-panel" data-lang="python">
+<pre><code><span class="kw">import</span> numpy <span class="kw">as</span> np
+<span class="kw">import</span> koopman_dmd
+
+<span class="cm"># For a map, frequencies are in cycles per iteration (dt = 1).</span>
+<span class="cm"># Where in phase space is there motion near one turn every three steps?</span>
+magnitude, phase, x_coords, y_coords = koopman_dmd.<span class="fn">iconfa_grid</span>(
+    <span class="st">"standard"</span>,
+    (<span class="nu">0.0</span>, <span class="nu">1.0</span>),          <span class="cm"># x range</span>
+    (<span class="nu">0.0</span>, <span class="nu">0.5</span>),          <span class="cm"># p range</span>
+    <span class="nu">160</span>,                 <span class="cm"># grid points per side</span>
+    <span class="st">"sin_2pi"</span>,
+    <span class="nu">1</span> / <span class="nu">3</span>,               <span class="cm"># frequency</span>
+    <span class="nu">0.01</span>,                <span class="cm"># bandwidth</span>
+    params={<span class="st">"epsilon"</span>: <span class="nu">0.12</span>},
+)
+<span class="cm"># magnitude[i, j] belongs to (x_coords[i], y_coords[j])</span>
+
+<span class="cm"># The same quantity at chosen initial conditions (one per column): one inside</span>
+<span class="cm"># the chain of three islands, one outside it</span>
+initial = np.<span class="fn">array</span>([[<span class="nu">0.5</span>, <span class="nu">0.5</span>], [<span class="nu">0.36</span>, <span class="nu">0.15</span>]])
+at = koopman_dmd.<span class="fn">iconfa_map</span>(
+    <span class="st">"standard"</span>, initial, <span class="st">"sin_2pi"</span>, [<span class="nu">1</span> / <span class="nu">3</span>], <span class="nu">0.01</span>, params={<span class="st">"epsilon"</span>: <span class="nu">0.12</span>}
+)
+size = np.<span class="fn">abs</span>(at[<span class="st">"coefficients"</span>])
+<span class="fn">print</span>(<span class="st">f"inside {size[0, 0]:.3f}, outside {size[0, 1]:.3f}"</span>)
+<span class="cm"># inside 0.435, outside 0.000</span></code></pre>
+      </div>
+
+      <div class="lang-panel" data-lang="r">
+<pre><code><span class="fn">library</span>(koopman.dmd)
+
+<span class="cm"># For a map, frequencies are in cycles per iteration (dt = 1).</span>
+<span class="cm"># Where in phase space is there motion near one turn every three steps?</span>
+grid <span class="op">&lt;-</span> <span class="fn">iconfa_grid</span>(<span class="st">"standard"</span>, x_range = <span class="fn">c</span>(<span class="nu">0</span>, <span class="nu">1</span>), y_range = <span class="fn">c</span>(<span class="nu">0</span>, <span class="nu">0.5</span>),
+                    resolution = <span class="nu">160</span>, observable = <span class="st">"sin_2pi"</span>, freq = <span class="nu">1</span> / <span class="nu">3</span>,
+                    bandwidth = <span class="nu">0.01</span>, epsilon = <span class="nu">0.12</span>)
+<span class="cm"># grid$magnitude[i, j] belongs to (grid$x_coords[i], grid$y_coords[j])</span>
+<span class="fn">image</span>(grid<span class="op">$</span>x_coords, grid<span class="op">$</span>y_coords, grid<span class="op">$</span>magnitude, xlab = <span class="st">"x"</span>, ylab = <span class="st">"p"</span>)
+
+<span class="cm"># The same quantity at chosen initial conditions (one per column): one inside</span>
+<span class="cm"># the chain of three islands, one outside it</span>
+initial <span class="op">&lt;-</span> <span class="fn">cbind</span>(<span class="fn">c</span>(<span class="nu">0.5</span>, <span class="nu">0.36</span>), <span class="fn">c</span>(<span class="nu">0.5</span>, <span class="nu">0.15</span>))
+at <span class="op">&lt;-</span> <span class="fn">iconfa_map</span>(<span class="st">"standard"</span>, initial, <span class="st">"sin_2pi"</span>, freqs = <span class="nu">1</span> / <span class="nu">3</span>,
+                 bandwidth = <span class="nu">0.01</span>, epsilon = <span class="nu">0.12</span>)
+size <span class="op">&lt;-</span> <span class="fn">Mod</span>(at<span class="op">$</span>coefficients)
+<span class="fn">cat</span>(<span class="fn">sprintf</span>(<span class="st">"inside %.3f, outside %.3f\n"</span>, size[<span class="nu">1</span>, <span class="nu">1</span>], size[<span class="nu">1</span>, <span class="nu">2</span>]))
+<span class="cm"># inside 0.435, outside 0.000</span></code></pre>
+      </div>
+
+
+      <img src="img/iconfa_standard_grid.png" alt="Two maps of the standard map&#x27;s phase space at frequency one third, from orbits of 195 steps. Left: the magnitude of a harmonic time average. Right: the wavelet coefficient. Both show the chain of three islands; the wavelet version is smooth and also responds, more weakly, to orbits near the resonance." style="width:100%;max-width:900px;border-radius:8px;border:1px solid #30363d;margin:16px 0;">
+
+      <p><code>iconfa_grid</code> is the finite-bandwidth counterpart of
+      <code>mesochronic_compute</code>. A harmonic time average answers only
+      to the exact frequency and needs a long orbit to do so sharply. The
+      wavelet coefficient answers to a band, so it also shows orbits whose
+      frequency is close to the one asked for, from an orbit only as long as
+      the kernel. The two differ by a complex conjugate: for an orbit on
+      which the observable is <code>A cos(2&pi;fk + p)</code> the wavelet
+      coefficient is <code>(A/2) e<sup>ip</sup></code>.</p>
+
+      <div class="info-box warn">
+        <strong>Backward iteration needs a conservative system.</strong> The
+        area-preserving maps (standard, Froeschl&eacute;, extended standard)
+        can be followed backward stably. A dissipative system (H&eacute;non,
+        Lorenz) expands backward in time and leaves its attractor within a
+        short backward orbit, and the logistic map has no inverse at all. For
+        those, use the trajectory forms, a scalogram or
+        <code>iconfa_section</code>, where each state's past is already in the
+        record. The map forms report an error instead of returning a wrong
+        answer.
+      </div>
+
+      <!-- ============================================================ -->
+      <h2 id="conventions">Conventions across languages</h2>
+
+      <p>The three interfaces compute the same numbers. They differ only in
+      how they count.</p>
+
+      <table>
+        <thead>
+          <tr>
+            <th></th>
+            <th>Rust and Python</th>
+            <th>R</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Bands, rows, the section coordinate</td>
+            <td>counted from 0</td>
+            <td>counted from 1</td>
+          </tr>
+          <tr>
+            <td><code>sample_index</code> of an output column</td>
+            <td>counted from 0</td>
+            <td>counted from 1</td>
+          </tr>
+          <tr>
+            <td>Time of the first input sample</td>
+            <td>0</td>
+            <td>0</td>
+          </tr>
+          <tr>
+            <td>Complex results</td>
+            <td><code>C64</code> / <code>complex128</code> arrays</td>
+            <td>complex matrices</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <p>In Rust the options live in a <code>WaveletConfig</code> struct; in
+      Python and R they are keyword arguments with the same names and
+      defaults. See the API reference for
+      <a href="api-rust.html#wavelet">Rust</a>,
+      <a href="api-python.html#wavelet">Python</a> and
+      <a href="api-r.html#wavelet">R</a>.</p>
+
+      <!-- ============================================================ -->
+      <h2 id="references">Reference</h2>
+
+      <p>Mezi&#263;, I. (2026). Fleeting coherence in chaotic dynamics.
+      <a href="https://arxiv.org/abs/2612.16325">arXiv:2612.16325</a>.</p>
+
+    </main>
+  </div>
+
+  <script src="js/main.js"></script>
+</body>
+</html>

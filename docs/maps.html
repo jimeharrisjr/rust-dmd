@@ -33,6 +33,7 @@
       <a href="hankel-dmd.html">Hankel-DMD</a>
       <a href="gla.html">GLA</a>
       <a href="harmonic.html">Harmonic Analysis</a>
+      <a href="wavelet.html">Wavelet Analysis</a>
       <a href="maps.html" class="active">Dynamical Maps</a>
       <a href="analysis.html">Analysis Tools</a>
 
@@ -159,6 +160,88 @@
       <code>r</code> increases past approximately 3.57. The default value of 3.9
       places the system deep in the chaotic regime, which is useful for testing
       Koopman decompositions on fully chaotic, low-dimensional data.</p>
+
+      <!-- ============================================================ -->
+      <h2 id="lorenz-flow">Lorenz Flow</h2>
+
+      <p>The Lorenz system is a flow, not a map: a three-dimensional system
+      of differential equations and the standard example of a chaotic
+      attractor. The library integrates it with the fourth-order
+      Runge&ndash;Kutta method and samples the state at a fixed interval, so
+      it can be used wherever a map can. It is the test case for
+      <a href="wavelet.html">wavelet analysis</a>. New in 0.3.0.</p>
+
+      <div class="math">dx/dt = sigma * (y - x)</div>
+      <div class="math">dy/dt = x * (rho - z) - y</div>
+      <div class="math">dz/dt = x * y - beta * z</div>
+
+      <p><strong>Parameters:</strong></p>
+      <ul>
+        <li><code>sigma</code>, <code>rho</code>, <code>beta</code> -- the system's parameters (classic values: <code>10</code>, <code>28</code>, <code>8/3</code>)</li>
+        <li><code>dt</code> -- time between samples (default <code>0.01</code>)</li>
+        <li><code>substeps</code> -- Runge&ndash;Kutta steps per sample (default <code>10</code>)</li>
+      </ul>
+
+      <p>Select it by the name <code>"lorenz"</code> in Python and R, or use
+      <code>LorenzFlow</code> in Rust. The number of iterations is the number
+      of samples after the first. In Rust, <code>Rk4Flow</code> turns any
+      vector field into a map in the same way.</p>
+
+      <div class="lang-tabs">
+        <button class="lang-tab active" data-lang="rust">Rust</button>
+        <button class="lang-tab" data-lang="python">Python</button>
+        <button class="lang-tab" data-lang="r">R</button>
+      </div>
+
+      <div class="lang-panel active" data-lang="rust">
+<pre><code><span class="kw">use</span> koopman_dmd::{generate_trajectory, <span class="ty">LorenzFlow</span>, <span class="ty">Rk4Flow</span>};
+
+<span class="cm">// The Lorenz system: 10,001 states, 0.02 time units apart</span>
+<span class="kw">let</span> flow = <span class="ty">LorenzFlow</span> { dt: <span class="nu">0.02</span>, ..<span class="ty">LorenzFlow</span>::<span class="fn">default</span>() };
+<span class="kw">let</span> states = <span class="fn">generate_trajectory</span>(&amp;[<span class="nu">1.0</span>, <span class="nu">1.0</span>, <span class="nu">1.0</span>], &amp;flow, <span class="nu">10_000</span>);
+
+<span class="cm">// Any vector field becomes a map the same way. A damped pendulum:</span>
+<span class="kw">let</span> pendulum = <span class="ty">Rk4Flow</span>::<span class="fn">new</span>(
+    |s: &amp;[<span class="ty">f64</span>], ds: &amp;<span class="kw">mut</span> [<span class="ty">f64</span>]| {
+        ds[<span class="nu">0</span>] = s[<span class="nu">1</span>];
+        ds[<span class="nu">1</span>] = -s[<span class="nu">0</span>].<span class="fn">sin</span>() - <span class="nu">0.1</span> * s[<span class="nu">1</span>];
+    },
+    <span class="nu">2</span>,          <span class="cm">// dimension of the state</span>
+    <span class="nu">0.05</span>,       <span class="cm">// time between samples</span>
+    <span class="nu">4</span>,          <span class="cm">// Runge-Kutta steps per sample</span>
+    <span class="st">"pendulum"</span>,
+);
+<span class="kw">let</span> swing = <span class="fn">generate_trajectory</span>(&amp;[<span class="nu">1.0</span>, <span class="nu">0.0</span>], &amp;pendulum, <span class="nu">2_000</span>);</code></pre>
+      </div>
+
+      <div class="lang-panel" data-lang="python">
+<pre><code><span class="kw">import</span> numpy <span class="kw">as</span> np
+<span class="kw">import</span> koopman_dmd
+
+<span class="cm"># The Lorenz system: 10,001 states, 0.02 time units apart</span>
+states = koopman_dmd.<span class="fn">generate_trajectory</span>(
+    <span class="st">"lorenz"</span>, np.<span class="fn">array</span>([<span class="nu">1.0</span>, <span class="nu">1.0</span>, <span class="nu">1.0</span>]), <span class="nu">10_000</span>, {<span class="st">"dt"</span>: <span class="nu">0.02</span>}
+)
+<span class="fn">print</span>(states.shape)   <span class="cm"># (3, 10001)</span></code></pre>
+      </div>
+
+      <div class="lang-panel" data-lang="r">
+<pre><code><span class="fn">library</span>(koopman.dmd)
+
+<span class="cm"># The Lorenz system: 10,001 states, 0.02 time units apart</span>
+states <span class="op">&lt;-</span> <span class="fn">generate_trajectory</span>(<span class="st">"lorenz"</span>, <span class="fn">c</span>(<span class="nu">1</span>, <span class="nu">1</span>, <span class="nu">1</span>), <span class="nu">10000</span>, dt = <span class="nu">0.02</span>)
+<span class="fn">dim</span>(states)           <span class="cm"># 3 10001</span>
+
+<span class="cm"># One sample forward from a state</span>
+<span class="fn">lorenz_flow</span>(<span class="fn">c</span>(<span class="nu">1</span>, <span class="nu">1</span>, <span class="nu">1</span>))</code></pre>
+      </div>
+
+      <p><strong>Stepping backward.</strong> The area-preserving maps, the
+      Henon map and the flows also have an inverse (<code>MapFn::step_back</code>
+      in Rust), which <code>iconfa_map</code> and <code>iconfa_grid</code>
+      use to follow an orbit both ways from an initial condition. Backward
+      orbits stay bounded only for the area-preserving maps: a dissipative
+      system leaves its attractor when run backward.</p>
 
       <!-- ============================================================ -->
       <h2 id="generating-trajectories">Generating Trajectories</h2>
@@ -333,6 +416,13 @@ traj <span class="op">&lt;-</span> <span class="fn">generate_trajectory</span>(
             <td>Dissipative</td>
             <td><code>r</code></td>
             <td>Period-doubling cascade to chaos</td>
+          </tr>
+          <tr>
+            <td>Lorenz (flow)</td>
+            <td>3</td>
+            <td>Dissipative</td>
+            <td><code>sigma</code>, <code>rho</code>, <code>beta</code>, <code>dt</code>, <code>substeps</code></td>
+            <td>Chaotic attractor with two lobes; continuous spectrum</td>
           </tr>
         </tbody>
       </table>
